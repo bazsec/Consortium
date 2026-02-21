@@ -1,0 +1,65 @@
+{
+    "name": "consortium",
+    "private": true,
+    "version": "0.0.0",
+    "description": "A multi-LLM chat application",
+    "author": "Brett Bazaar",
+    "type": "module",
+    "main": "dist-electron/main.js",
+    "scripts": {
+        "dev": "vite",
+        "build": "tsc && vite build",
+        "lint": "eslint . --ext ts,tsx --report-unused-disable-directives --max-warnings 0",
+        "preview": "vite preview",
+        "electron": "wait-on tcp:5173 && tsc -p electron/tsconfig.json && cp electron/package.json dist-electron/ && electron .",
+        "electron:dev": "concurrently -k \"cross-env BROWSER=none npm run dev\" \"npm run electron\"",
+        "electron:build": "npm run build && tsc -p electron/tsconfig.json && cp electron/package.json dist-electron/ && electron-builder"
+    },
+    "dependencies": {
+        "clsx": "^2.1.0",
+        "electron-is-dev": "^3.0.1",
+        "framer-motion": "^11.0.8",
+        "jszip": "^3.10.1",
+        "lucide-react": "^0.344.0",
+        "react": "^18.2.0",
+        "react-dom": "^18.2.0",
+        "react-markdown": "^9.0.1",
+        "react-syntax-highlighter": "^15.5.0",
+        "tailwind-merge": "^2.2.1",
+        "zustand": "^4.5.2"
+    },
+    "devDependencies": {
+        "@types/jszip": "^3.4.0",
+        "@types/node": "^20.11.24",
+        "@types/react": "^18.2.61",
+        "@types/react-dom": "^18.2.19",
+        "@types/react-syntax-highlighter": "^15.5.11",
+        "@vitejs/plugin-react": "^4.2.1",
+        "autoprefixer": "^10.4.18",
+        "concurrently": "^9.2.1",
+        "cross-env": "^10.1.0",
+        "electron": "^39.2.4",
+        "electron-builder": "^26.0.12",
+        "postcss": "^8.4.35",
+        "tailwindcss": "^3.4.1",
+        "typescript": "^5.3.3",
+        "vite": "^5.1.4",
+        "wait-on": "^9.0.3"
+    },
+    "build": {
+        "appId": "com.consortium.app",
+        "productName": "Consortium",
+        "directories": {
+            "output": "dist_electron"
+        },
+        "files": [
+            "dist/**/*",
+            "dist-electron/**/*"
+        ],
+        "mac": {
+            "target": "dmg",
+            "icon": "public/icon.icns",
+            "identity": null
+        }
+    }
+}

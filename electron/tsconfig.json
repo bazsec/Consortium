@@ -1,0 +1,22 @@
+{
+    "extends": "../tsconfig.json",
+    "compilerOptions": {
+        "outDir": "../dist-electron",
+        "module": "commonjs",
+        "target": "es6",
+        "lib": [
+            "es2015"
+        ],
+        "sourceMap": true,
+        "strict": true,
+        "esModuleInterop": true,
+        "skipLibCheck": true,
+        "forceConsistentCasingInFileNames": true,
+        "moduleResolution": "node",
+        "noEmit": false,
+        "allowImportingTsExtensions": false
+    },
+    "include": [
+        "."
+    ]
+}

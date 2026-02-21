@@ -1,0 +1,44 @@
+
+> consortium@0.0.0 electron:build
+> npm run build && tsc -p electron/tsconfig.json && electron-builder
+
+
+> consortium@0.0.0 build
+> tsc && vite build
+
+vite v5.4.21 building for production...
+transforming...
+
+/grid.svg referenced in /grid.svg didn't resolve at build time, it will remain unchanged to be resolved at runtime
+✓ 3113 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                     0.46 kB │ gzip:   0.29 kB
+dist/assets/index-ym5VF3uM.css     25.27 kB │ gzip:   5.23 kB
+dist/assets/index-BMSF5Cfo.js   1,121.07 kB │ gzip: 377.70 kB
+
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rollupOptions.output.manualChunks to improve chunking: https://rollupjs.org/configuration-options/#output-manualchunks
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 1.86s
+  • electron-builder  version=26.0.12 os=25.2.0
+  • loaded configuration  file=package.json ("build" field)
+  • description is missed in the package.json  appPackageFile=/Users/brettbazaar/Library/Containers/com.liuliu.draw-things/Data/Documents/Consortium/package.json
+  • author is missed in the package.json  appPackageFile=/Users/brettbazaar/Library/Containers/com.liuliu.draw-things/Data/Documents/Consortium/package.json
+  • executing @electron/rebuild  electronVersion=39.2.4 arch=arm64 buildFromSource=false appDir=./
+  • installing native dependencies  arch=arm64
+  • completed installing native dependencies
+  • packaging       platform=darwin arch=arm64 electron=39.2.4 appOutDir=dist_electron/mac-arm64
+  • default Electron icon is used  reason=application icon is not set
+  ⨯ Application entry file "dist-electron/main.js" in the "/Users/brettbazaar/Library/Containers/com.liuliu.draw-things/Data/Documents/Consortium/dist_electron/mac-arm64/Consortium.app/Contents/Resources/app.asar" is corrupted: Error: "dist-electron/main.js" was not found in this archive  failedTask=build stackTrace=Error: Application entry file "dist-electron/main.js" in the "/Users/brettbazaar/Library/Containers/com.liuliu.draw-things/Data/Documents/Consortium/dist_electron/mac-arm64/Consortium.app/Contents/Resources/app.asar" is corrupted: Error: "dist-electron/main.js" was not found in this archive
+    at error (/Users/brettbazaar/Library/Containers/com.liuliu.draw-things/Data/Documents/Consortium/node_modules/app-builder-lib/src/asar/asarFileChecker.ts:6:12)
+    at checkFileInArchive (/Users/brettbazaar/Library/Containers/com.liuliu.draw-things/Data/Documents/Consortium/node_modules/app-builder-lib/src/asar/asarFileChecker.ts:15:11)
+    at MacPackager.checkFileInPackage (/Users/brettbazaar/Library/Containers/com.liuliu.draw-things/Data/Documents/Consortium/node_modules/app-builder-lib/src/platformPackager.ts:638:25)
+    at MacPackager.sanityCheckPackage (/Users/brettbazaar/Library/Containers/com.liuliu.draw-things/Data/Documents/Consortium/node_modules/app-builder-lib/src/platformPackager.ts:686:16)
+    at MacPackager.doPack (/Users/brettbazaar/Library/Containers/com.liuliu.draw-things/Data/Documents/Consortium/node_modules/app-builder-lib/src/platformPackager.ts:358:5)
+    at MacPackager.pack (/Users/brettbazaar/Library/Containers/com.liuliu.draw-things/Data/Documents/Consortium/node_modules/app-builder-lib/src/macPackager.ts:219:9)
+    at Packager.doBuild (/Users/brettbazaar/Library/Containers/com.liuliu.draw-things/Data/Documents/Consortium/node_modules/app-builder-lib/src/packager.ts:491:9)
+    at executeFinally (/Users/brettbazaar/Library/Containers/com.liuliu.draw-things/Data/Documents/Consortium/node_modules/builder-util/src/promise.ts:12:14)
+    at Packager.build (/Users/brettbazaar/Library/Containers/com.liuliu.draw-things/Data/Documents/Consortium/node_modules/app-builder-lib/src/packager.ts:425:31)
+    at executeFinally (/Users/brettbazaar/Library/Containers/com.liuliu.draw-things/Data/Documents/Consortium/node_modules/builder-util/src/promise.ts:12:14)
