@@ -57,9 +57,25 @@
             "dist-electron/**/*"
         ],
         "mac": {
-            "target": "dmg",
+            "target": [
+                "dmg",
+                "zip"
+            ],
             "icon": "public/icon.icns",
-            "identity": null
+            "identity": null,
+            "category": "public.app-category.productivity"
+        },
+        "win": {
+            "target": [
+                "nsis"
+            ],
+            "icon": "public/icon.png"
+        },
+        "nsis": {
+            "oneClick": false,
+            "allowToChangeInstallationDirectory": true,
+            "installerIcon": "public/icon.png",
+            "uninstallerIcon": "public/icon.png"
         }
     }
 }
