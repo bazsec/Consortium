@@ -1,9 +1,14 @@
-name: Build and Release
+name: Build Mac app
 
+# Builds the Rust app (consortium-rs) into a universal Mac .dmg and attaches
+# it to a release. Run by hand from the Actions tab; releases are normally
+# made locally with consortium-rs/scripts/package-mac.sh.
 on:
-  push:
-    tags:
-      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to attach the build to (e.g. v0.2.0)"
+        required: true
 
 permissions:
   contents: write
@@ -11,95 +16,21 @@ permissions:
 jobs:
   build-mac:
     runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: consortium-rs
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: npm
+      - name: Install Rust
+        run: |
+          rustup update stable
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
 
-      - name: Install dependencies
-        run: npm ci
+      - name: Build and package
+        run: scripts/package-mac.sh
 
-      - name: Build Vite app
-        run: npm run build
-
-      - name: Compile Electron TypeScript
-        run: tsc -p electron/tsconfig.json && cp electron/package.json dist-electron/
-
-      - name: Build Electron (Mac)
-        run: npx electron-builder --mac
+      - name: Attach to release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Upload Mac artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: mac-build
-          path: |
-            dist_electron/*.dmg
-            dist_electron/*.zip
-
-  build-windows:
-    runs-on: windows-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Build Vite app
-        run: npm run build
-
-      - name: Compile Electron TypeScript
-        run: npx tsc -p electron/tsconfig.json && copy electron\package.json dist-electron\
-        shell: cmd
-
-      - name: Build Electron (Windows)
-        run: npx electron-builder --win
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Upload Windows artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows-build
-          path: |
-            dist_electron/*.exe
-
-  release:
-    needs: [build-mac, build-windows]
-    runs-on: ubuntu-latest
-    steps:
-      - name: Download Mac artifacts
-        uses: actions/download-artifact@v4
-        with:
-          name: mac-build
-          path: artifacts/mac
-
-      - name: Download Windows artifacts
-        uses: actions/download-artifact@v4
-        with:
-          name: windows-build
-          path: artifacts/windows
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          draft: false
-          generate_release_notes: true
-          files: |
-            artifacts/mac/*
-            artifacts/windows/*
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${{ inputs.tag }}" dist/*.dmg dist/*.zip --clobber

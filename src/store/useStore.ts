@@ -161,7 +161,7 @@ const safeUUID = () => {
 };
 
 export const useStore = create<AppState>()(
-    persist(
+    persist<AppState, [], [], Partial<AppState>>(
         (set) => ({
             // Settings
             apiKeys: {

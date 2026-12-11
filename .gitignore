@@ -1,2 +1,5 @@
 node_modules
 dist_electron/
+dist/
+dist-electron/
+consortium-rs/target/

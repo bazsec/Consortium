@@ -5,64 +5,44 @@
 <h1 align="center">Consortium</h1>
 
 <p align="center">
-  A multi-LLM desktop chat application.<br/>
-  Chat with GPT-4, Claude, Gemini, Grok, DeepSeek, and Llama — all from a single interface.
+  Native multi-model AI chat for macOS, written in Rust.<br/>
+  ChatGPT, Claude, Gemini, Grok, Muse, Kimi, DeepSeek, Qwen, GLM and MiniMax in one conversation.
 </p>
 
 <p align="center">
-  <a href="https://github.com/bazsec/Consortium/releases">Download Latest Release</a>
+  <a href="https://github.com/bazsec/Consortium/releases/latest">Download the latest release</a>
 </p>
 
 ---
 
 ## Features
 
-- **Multi-Provider Support** — Chat with OpenAI, Anthropic, Google Gemini, Grok, DeepSeek, and Llama (via Together AI) using your own API keys
-- **Code Canvas** — Generate, preview, and export code files directly from conversations
-- **Image Generation** — Create images inline via GPT-4, Grok, Gemini, or Stability AI
-- **Web Search** — Ground responses with live search results powered by Tavily
-- **Story Mode** — Collaborative storytelling with shared world lore entries
-- **Adventure Mode** — D&D-style gameplay with character sheets and a dice roller
-- **Mystery Mode** — Interactive mystery scenarios
-- **Advice Mode** — Get personalized advice based on your bio
-- **Chaos Mode** — Unpredictable, unhinged responses for fun
-- **Chat Sidebar** — Manage multiple conversations with auto-generated titles
-- **Dark & Light Themes** — Full theme support
-- **Cross-Platform** — Works on Windows and macOS
+- **One chat, many minds**: every model you pick answers, and they can respond to each other ("Discuss"), all at once or as a roundtable.
+- **Bring your own keys**: Together AI, OpenAI, Anthropic, Google Gemini and xAI. Add any you have.
+- **Only models that work**: Consortium checks which models your keys can actually run and hides the rest.
+- **Plain names**: each brand appears once ("ChatGPT", "Gemini", "Kimi") using its current flagship.
+- **Sees and makes images**: attach pictures for models that can see them; ask ChatGPT, Gemini or Grok to draw and they reply with an image.
+- **Effort control**: set how hard ChatGPT, Claude and Gemini think, from Low to Max.
+- **Quick on/off pills**: mute a model for a moment, or @mention one to ask only it.
+- Native app (Rust and [Iced](https://iced.rs)), dark and light themes; chats stay on your Mac.
 
-## Download
+## Install (macOS)
 
-Grab the latest installer from the [Releases](https://github.com/bazsec/Consortium/releases) page:
-
-- **Windows** — `.exe` installer
-- **macOS** — `.dmg` installer
-
-## Getting Started
-
-1. Download and install the app
-2. On first launch, the onboarding modal will guide you through setup
-3. Enter your API keys for the providers you want to use in **Settings**
-4. Start chatting — switch between providers at any time
-
-> You'll need at least one API key (OpenAI, Anthropic, Google, xAI, DeepSeek, or Together AI) to get started.
+1. Download `Consortium-<version>-mac.dmg` from [Releases](https://github.com/bazsec/Consortium/releases/latest) and drag **Consortium** into Applications. It runs on both Apple Silicon and Intel Macs.
+2. The app isn't notarized by Apple, so the first time you open it macOS blocks it. Go to **System Settings → Privacy & Security** and click **Open Anyway**. Or run:
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/Consortium.app
+   ```
+3. Add at least one API key when the app asks.
 
 ## Development
 
+The app lives in [`consortium-rs/`](consortium-rs):
+
 ```bash
-# Install dependencies
-npm install
-
-# Run in development mode
-npm run electron:dev
-
-# Build for current platform
-npm run electron:build
+cd consortium-rs
+cargo run                     # run in development
+scripts/package-mac.sh        # build dist/Consortium-<version>-mac.dmg
 ```
 
-## Built With
-
-- Electron
-- React + TypeScript
-- Tailwind CSS
-- Vite
-- Zustand
+The original Electron/React version is still at the repository root for reference.
