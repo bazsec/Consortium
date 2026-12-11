@@ -5,6 +5,10 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — v011 released
+- Released **v011** (git commits and messages, Breaker, ASK, PLAY evidence, fresh browser, compact builds, the Grok fix). Universal binary, codesign OK, dmg VALID, version 11.
+- Next: #11, context for large projects.
+
 ### 2026-12-11 — #50 real commit messages
 - Build and Fix replies end with `COMMIT: <imperative subject, under 60 characters>` before NEXT. The app takes the line out of the reply and the commit offer uses it (the request, shortened, is the fallback).
 - Live: asked to fix the audit's absolute-zero bug, the team sized it small, built and reviewed it in 76 s (Grok ran `-5 K C` itself); the driver wrote "COMMIT: Reject temperatures below absolute zero". By hand: −5 K, −300 C, −500 F rejected clearly; −273.15 C → 0 K still works. Committed with the helper; the log now reads "Reject temperatures below absolute zero".
