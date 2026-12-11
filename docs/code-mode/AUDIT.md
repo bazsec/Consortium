@@ -1,8 +1,19 @@
 # Audit: Code mode vs Codex and Claude Code
 
-Last audit: 2026-12-11 (fifth), after #38–#40.
+Last audit: 2026-12-11 (sixth), after #41–#45.
 
-## Fifth audit (2026-12-11)
+## Sixth audit (2026-12-11)
+Live run: a feature on an **existing** project, a best score for the memory game (fewest moves, then time; saved between visits; "New best!"). ChatGPT drove, Grok reviewed.
+- Plan in 9 s, sized large, approved. Build in one 89 s reply: a pure `isNewBest` rule with 4 tests, localStorage handling (malformed or blocked storage ignored), and a "No wins yet" line.
+- **New:** the driver used PLAY on its own. It won a game in the hidden browser, checked "New best!", checked that reset kept the record, and reloaded to check it was saved. Claude Code does this with a browser tool; Codex usually doesn't for a static page.
+- Grok's review started with 5 ✓ promise lines, approved, and pitched an idea (explain the ranking) that the driver then added.
+- By hand (three scripted games in headless Chrome): 15 moves → New best, 14 → New best, 16 → no; the best line shows 14 moves in 0:12 with the ranking note. 4/4 tests. 145 s total.
+- **Found in the tooling:** PLAY stopped scripts at 15 s of page time without saying so (now 60 s, and a cut-off is reported). The test harness didn't split off IDEA lines before checking approval, so it ran an extra fix round (harness only; the app was right).
+- **Gap:** every PLAY and screenshot shares one browser profile, so saved data (localStorage) leaks between runs. My first check started with the driver's saved best. Results should start clean (#46).
+- **Gap:** reviewers don't see the driver's PLAY results the way they see its command results, so Grok couldn't build on that evidence (#47).
+- **Still open:** git commits per milestone (#10), time and cost per step (#37), sending the whole project every turn (#23).
+
+## Earlier: fifth audit (2026-12-11)
 Live run: a memory card-matching game from scratch (game.js pure rules, ui.js, index.html, node:test). ChatGPT drove, Grok reviewed.
 - Sized **large**, plan approved by Grok with one idea (best score in localStorage). Build in one 83 s reply: 4 code files plus notes (PLAN, PROGRESS, PROJECT), ran `node --check` and `node --test` itself. Grok approved the code. 169 s total.
 - By hand, in headless Chrome with a script clicking cards: the page looks polished ("Tidepool", teal cards); mismatches flip back after ~1 s; the third-card lock holds; the win shows "You won in 15 moves!", the timer stops at 0:08, New game resets everything. 3/3 tests pass.

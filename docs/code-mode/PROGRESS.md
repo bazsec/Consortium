@@ -5,6 +5,12 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — Sixth audit
+- Best score added to the existing memory game in 145 s; the driver tested it itself with PLAY; Grok approved with 5 ✓ promises; three hand-played games behaved exactly right. Details in AUDIT.md.
+- Fixed on the way: PLAY's page-time limit 15 s → 60 s, with a cut-off reported; the full-flow harness now handles PLAY, ASK and the nudges, and splits IDEA lines before checking approval.
+- New gaps: #46 (fresh browser profile per run), #47 (reviewers see the driver's PLAY results).
+- Next: #46.
+
 ### 2026-12-11 — #45 reviews with no verdict
 - A review that only announces ("I'll check the plan…") gets the reminder; if it still only announces, one last push: "no more looking, decide now" with the four allowed answers. If even that gives no verdict, the reply is shown as "No verdict: … doesn't count" and is treated like a failed reply: not problems for the driver, not an approval, not in the scores.
 - The announcement check also catches "I'm checking…", "…still need a look".

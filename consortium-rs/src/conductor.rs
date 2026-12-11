@@ -1496,6 +1496,15 @@ mod live_build {
                 if !refused.is_empty() { println!("!! refused {refused:?}"); }
                 saved.extend(written.clone());
                 let asked = crate::project::parse_lookups(&raw);
+                if asked.is_empty() && only_announces(&raw) && matches!(cue, Cue::Critique | Cue::ReviewCode) {
+                    let push = if extra.iter().any(|x| x.text == LOOK_NUDGE) { VERDICT_NOW } else { LOOK_NUDGE };
+                    if !extra.iter().any(|x| x.text == push) {
+                        println!("   (nudged: {})", raw.chars().take(100).collect::<String>());
+                        extra.push(Turn { role: Role::Assistant, text: raw, images: vec![] });
+                        extra.push(Turn { role: Role::User, text: push.into(), images: vec![] });
+                        continue;
+                    }
+                }
                 if asked.is_empty() {
                     return (prose, saved, looked);
                 }
@@ -1508,6 +1517,20 @@ mod live_build {
                             println!("   $ {cmd} -> {:?}", r.code);
                             looked.push(format!("ran {cmd} ({:?})", r.code));
                             results.push(crate::project::run_report(cmd, &r));
+                        }
+                        crate::project::Lookup::Play(script) => {
+                            let (label, r) = crate::project::play(root.clone(), script.clone()).await;
+                            println!("   PLAY ->\n{}", r.lines().take(12).collect::<Vec<_>>().join("\n"));
+                            looked.push(label);
+                            results.push(r);
+                        }
+                        crate::project::Lookup::Ask(q) if me.name != driver.name => {
+                            let req = answer_request(chat, &driver, &me.name, q, "Brett", "", &crate::project::list_files(&root), &crate::project::snapshot(&root));
+                            let a = crate::api::complete(driver.provider, s.key(driver.provider).to_string(), driver.model_id.clone(), req).await.unwrap_or_default();
+                            let a = final_text(&a).trim().to_string();
+                            println!("   ASK {q}\n   ANSWER {a}");
+                            looked.push(format!("asked {}: {q}", driver.name));
+                            results.push(format!("ASK {}: {q}\n{} answers: {a}", driver.name, driver.name));
                         }
                         other => {
                             let (label, result) = crate::project::run_lookup(&root, other);
@@ -1532,7 +1555,7 @@ mod live_build {
         chat.project.quick = size == Some(true);
         chat.messages.push(msg(as_model(&driver), Some(Stage::Plan), plan, vec![]));
         let crit = if chat.project.quick { APPROVE.to_string() } else { reply(&chat, &reviewer, Cue::Critique).await.0 };
-        let approved = approval(&crit).is_some();
+        let approved = approval(&split_idea(&crit).0).is_some();
         println!("===== CRITIQUE approved={approved}\n{crit}\n");
         if approved {
             chat.messages.push(msg(as_model(&reviewer), Some(Stage::Approve), String::new(), vec![]));
@@ -1547,7 +1570,7 @@ mod live_build {
         println!("===== BUILD ({:.0?}) files {files:?} looked {looked:?}\n{build}\n", started.elapsed());
         chat.messages.push(msg(as_model(&driver), Some(Stage::Build), build, files));
         let (review, _, looked) = reply(&chat, &reviewer, Cue::ReviewCode).await;
-        let ok = approval(&review).is_some();
+        let ok = approval(&split_idea(&review).0).is_some();
         println!("===== CODE REVIEW approved={ok} looked {looked:?}\n{review}\n");
         if !ok {
             chat.messages.push(msg(as_model(&reviewer), Some(Stage::CodeReview), review, vec![]));

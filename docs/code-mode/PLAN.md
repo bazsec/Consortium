@@ -1,8 +1,12 @@
-# Plan: Sixth audit
+# Plan: #46 Fresh browser per run
 
 ## Goal
-Compare with Codex and Claude Code after #41–#45, add gaps, invent multi-model features.
+Every PLAY and screenshot starts like a first visit: no localStorage, cookies or cache from earlier runs.
 
 ## Approach
-- Live full flow on an **existing** project with a behaviour change: the memory game gets a "best score" feature (one of the team's own ideas), ChatGPT driving, Grok reviewing, including PLAY and the promises checklist.
-- Use the result by hand in headless Chrome.
+- `project::play` and `project::screenshot` create a new profile folder (`.consortium/browser/<stamp>`) and remove it after the run.
+- Remove the old shared `.consortium/browser` profile the first time.
+
+## Tests
+- Unit: profile path is per run.
+- Live: a script that writes localStorage, run twice; the second run sees nothing.

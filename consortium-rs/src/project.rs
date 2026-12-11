@@ -955,14 +955,15 @@ const key = (k, s) => { const e = s ? __need(s) : (document.activeElement || doc
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const text = s => { const e = $(s); return e ? e.textContent.trim() : null; };
 let __done = false;
-const __finish = () => { if (__done) return; __done = true;
+const __finish = cut => { if (__done) return; __done = true;
+  if (cut) __out.errors.push('The script was stopped at the 60 s limit (page time) before it finished.');
   const p = document.createElement('pre'); p.id = '__consortium_play';
   p.textContent = encodeURIComponent(JSON.stringify({ ...__out, page: (document.body.innerText || '').slice(0, 1500) }));
   document.documentElement.append(p); };
 window.addEventListener('load', () => {
-  setTimeout(__finish, 15000);
+  setTimeout(() => __finish(true), 60000);
   (async () => { __USER__
-  })().catch(e => __out.errors.push('Script failed: ' + (e && e.message || e))).finally(() => setTimeout(__finish, 50));
+  })().catch(e => __out.errors.push('Script failed: ' + (e && e.message || e))).finally(() => setTimeout(() => __finish(false), 50));
 });
 "#;
 
@@ -1063,7 +1064,7 @@ pub async fn play(root: std::path::PathBuf, script: String) -> (String, String) 
             "--no-first-run".into(),
             "--no-default-browser-check".into(),
             "--allow-file-access-from-files".into(),
-            "--virtual-time-budget=20000".into(),
+            "--virtual-time-budget=65000".into(),
             format!("--user-data-dir={}", root_real.join(".consortium/browser").display()),
             "--dump-dom".into(),
             file_url(&harness),
