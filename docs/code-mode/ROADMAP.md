@@ -31,8 +31,9 @@ Status: todo / doing / done. Each item has a one-line test for "done".
 | 53 | A driver's code in a format the parser misses stays in the chat and isn't saved (Brett: "writing all of the code in the chat box") | partly (loose headers accepted in builds; need Brett's chat to confirm the cause) |
 | 54 | Run a native game from the app: a "Run" button that opens the Godot or Rust game window | done | One click runs `cargo run` or Godot on the project and shows its output |
 | 55 | Reviewers with vision see web pages but not native games | done (Godot; Rust games not yet) | Godot games are captured with `--write-movie` and shown to vision reviewers like page screenshots |
+| 57 | The driver's response sometimes leaves out the DECISIONS block, so adopted/kept points aren't recorded | todo | A response with no block gets one reminder; the decisions list fills in |
 | 56 | Rust games aren't captured for vision reviewers | todo | A macroquad/Bevy window is captured (e.g. screencapture of its window) and shown like Godot's |
-| 52 | Ambiguities the driver resolves alone (eighth audit: "shortest" vs the example) | todo | When the plan states an interpretation, reviewers say if they'd read it differently; a split asks Brett one question |
+| 52 | Ambiguities the driver resolves alone (eighth audit: "shortest" vs the example) | done | When the plan states an interpretation, reviewers say if they'd read it differently; a split asks Brett one question |
 | 12 | Live "what the agent is doing now" status and a Stop that halts everything | done | Stop mid-build leaves no half-written files and no running commands |
 | 13 | Long tasks: milestone after milestone with pause/steer/approve | todo | "Keep building" runs until NEXT: nothing, pausing for approval between milestones |
 | 14 | Robustness: provider failure, cut-off replies, rate limits, driver switch | todo | Killing the network mid-build recovers with a clear retry |

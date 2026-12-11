@@ -5,6 +5,13 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — #52 ambiguous requests
+- Plans now add `ASSUMING: <reading> (not <other reading>)` when a request could fairly be read two ways; reviewers check each against Brett's words and raise `Reads differently:`; the driver must turn an unresolved difference into the QUESTION for Brett (the existing question card).
+- Live (plan and critique only, 3 requests): "add two numbers" → no ASSUMING, small. Durations → two ASSUMING lines (the example `1h 30m` over the literally shorter `1.5h`; whole non-negative ms); Grok agreed. "Clean up my downloads folder" → ASSUMING sort by type (not delete); Grok: "Reads differently… decluttering", stale files and duplicates. The driver merged the readings (sort, flag files 90+ days old, never delete, manifest and --undo), so no question was needed.
+- Found: that response had no DECISIONS block, so nothing was recorded → #57.
+- Tested: 47 pass. Live harness: NO_BUILD stops after the response and prints any question.
+- Next: ninth audit (a Rust game, to test the new stack path), then #57.
+
 ### 2026-12-11 — #55 reviewers see Godot games
 - Before a code review, a Godot project is run for 1.5 s of game time with `--write-movie` (silent, window placed off-screen, about 1.3 s of real time); the last frame becomes the screenshot that vision reviewers get, with a note that only the first moment is captured. Frames are deleted afterwards. Web pages work as before.
 - Live: Grok, given the platformer's capture, said "The menu screenshot matches the boot screen" and planned edge cases. (Before this, with a wrong request text by mistake, Grok noticed the code didn't match the request.)

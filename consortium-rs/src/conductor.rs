@@ -489,7 +489,10 @@ fn cue_text(chat: &Chat, cue: Cue, code: &str) -> Option<String> {
              matters isn't shown below, READ it first. Start with one line, `SIZE: small` or `SIZE: large`. \
              Small means a change of a few lines in one or two files with no real design choices (a bug fix, \
              a tweak); small changes skip the plan review and go straight to building, so keep that plan to \
-             a few sentences. Anything else is large. Under 250 words. Don't write the code yet: the others \
+             a few sentences. Anything else is large. If the request could reasonably be read two ways that \
+             would change what you build (the wording and an example disagree, or something important is left \
+             open), add one line per real choice: `ASSUMING: <your reading> (not <the other reading>)`. Skip it \
+             for things any sensible reading agrees on. Under 250 words. Don't write the code yet: the others \
              will review the plan first.)"
                 .into(),
             code,
@@ -499,7 +502,9 @@ fn cue_text(chat: &Chat, cue: Cue, code: &str) -> Option<String> {
                 "(Moderator: review {driver}'s latest plan, on your own, against the code as it is. If you would \
                  sign off on it as it is, reply with exactly {APPROVE} and nothing else. Otherwise list only \
                  concrete, numbered points: what to change, why, and what you'd do instead. No praise, no style \
-                 nits, at most 4 points.)"
+                 nits, at most 4 points. If the plan has ASSUMING lines, check each against the human's words: if you \
+                 would read the request differently, make that a point starting `Reads differently:`, with your \
+                 reading.)"
             ),
             code,
         ),
@@ -510,7 +515,9 @@ fn cue_text(chat: &Chat, cue: Cue, code: &str) -> Option<String> {
              - ADOPTED: <the change> | <who suggested it>\n\
              - KEPT: <your approach, over their suggestion> | <who suggested the alternative> | <why>\n\
              QUESTION: <a trade-off you and a reviewer still disagree on> | <option A> (<who wants it>) | <option B> (<who wants it>)\n\
-             Only add a QUESTION when the disagreement really matters and the human should decide; at most one.)"
+             Only add a QUESTION when the disagreement really matters and the human should decide; at most one. \
+             A reviewer who `Reads differently` the human's request is such a case: what the human meant is theirs \
+             to say, so unless you now agree on one reading, make it the QUESTION (your reading against theirs).)"
             .into(),
         Cue::Settle => "(Moderator: the human has decided. Restate the final plan in a few short bullet points, \
              reflecting every decision so far. No code yet.)"
@@ -1712,7 +1719,13 @@ mod live_build {
             let (resp, _, _) = reply(&chat, &driver, Cue::Respond).await;
             let (prose, decisions, q) = parse_response(&resp, 0);
             println!("===== RESPONSE decisions={} question={}\n{prose}\n", decisions.len(), q.is_some());
+            if let Some(q) = &q {
+                println!("===== QUESTION FOR BRETT {q:?}");
+            }
             chat.messages.push(msg(as_model(&driver), Some(Stage::Response), prose, vec![]));
+        }
+        if std::env::var("NO_BUILD").is_ok() {
+            return;
         }
         let (build, files, looked) = reply(&chat, &driver, Cue::Build).await;
         println!("===== BUILD ({:.0?}) files {files:?} looked {looked:?}\n{build}\n", started.elapsed());
