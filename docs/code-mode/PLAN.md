@@ -1,13 +1,13 @@
-# Plan: #52 Ambiguities the driver resolves alone
+# Plan: #58 Multi-line RUN
 
 ## Goal
-When a request can be read two ways, the team notices, and Brett is asked once instead of the driver silently picking.
+Models can run a multi-line script, like PLAY does for pages.
 
 ## Approach
-- Plan prompt: if the request is ambiguous, add a line `ASSUMING: <the reading chosen>` for each real choice.
-- Critique prompt: reviewers see the ASSUMING lines and say `READ DIFFERENTLY: <how>` if they'd read it otherwise.
-- If any reviewer reads differently, the app asks Brett one question (the existing question card) before building; otherwise it carries on.
+- Parse `RUN:` with nothing after it (or `RUN: sh`) followed by a fenced block: the block is the command.
+- A one-line RUN containing `<<` (a heredoc whose body can't come along): don't run it; answer with how to send a script instead.
+- Prompts: show the block form next to RUN.
 
 ## Tests
-- Unit: parse ASSUMING and READ DIFFERENTLY lines.
-- Live: the duration request ("shortest" vs the example) produces an ASSUMING line; a reviewer agrees or differs.
+- Unit: parse RUN with a fenced script; heredoc on one line refused with the hint; strip_lookups removes the block.
+- Live: run a multi-line Python check in the snake project.

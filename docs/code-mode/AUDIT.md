@@ -87,3 +87,20 @@ Method: the whole pipeline run live (`live_full_flow`) on an **existing** Python
 
 **Multi-model ideas:** (#52) when the driver states an interpretation of an ambiguous request in its plan, reviewers are asked whether they'd read it the same way; if they differ, Brett gets one question before building.
 
+## Ninth audit (2026-12-11): a Rust game
+
+**Task:** "Snake: arrow keys, food grows it and scores, walls or yourself end it, score shown, R restarts", empty git folder. ChatGPT drives, Grok reviews alone.
+
+**Result:** the driver chose Rust + macroquad with a reason (grid, keys and a tick; no physics or scenes). Plan 7 s, build 61 s (`cargo build && cargo test` passed), review about 7 minutes, approved with 7 ✓. 489 s in all. By hand: 7 tests pass and the game window runs.
+
+**Good:** the stack choice works as intended, and the rules are separated from drawing and unit-tested (turn reversal, growth, legal move into the departing tail, collisions, reset).
+
+**Gaps:**
+- Grok tried to test with multi-line `python3 - << 'PY'` scripts. A RUN line is one line, so the script body never ran; it failed twice, then poked through the cargo registry with one-liners. Most of the 7-minute review was that. → #58 multi-line RUN.
+- Its commands copied the project to `/tmp/orchard-edge`: RUN can write anywhere the user can. Claude Code and Codex sandbox or ask per command; Consortium asks once per command but has no folder boundary. → #59.
+- Its IDEA spotted a real flaw (the RNG is never seeded, so the first apple is always in the same place) but it approved anyway. Fine as an idea; the driver can pick it up.
+
+**Comparison today:** Claude Code or Codex would make the same game in 1–2 minutes with tests. The result is as good; the review added little and cost 7 minutes, mostly due to #58.
+
+**Multi-model idea:** (#60) a reviewer's IDEA that names a concrete flaw ("always the same place") is offered to the driver as a quick follow-up fix after approval, one click for Brett.
+
