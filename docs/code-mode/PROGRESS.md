@@ -11,7 +11,7 @@
 - Live, same request as the eleventh audit (Rust todo CLI): Grok wrote tests/cli.rs (52 s); ChatGPT built against it and reported that Grok's tests didn't compile (a missing `PermissionsExt` import) and left them untouched; Grok's review raised it; the fix added the import, with the reason, and two more cases. 13 integration tests pass (the eleventh audit had 3). 147 s in all (66 s before): more time, much more coverage, and tests from a model that didn't write the code.
 - Found: a reviewer edge check run in the project root left a todos.json behind → #67.
 - Tested: tests reach the build prompt, files exclude notes, a new request starts without them; 58 pass; app launches.
-- Next: #60 a reviewer's IDEA that names a flaw becomes a follow-up.
+- Next: twelfth audit (#37, #65, #66 since the eleventh), then #60.
 
 ### 2026-12-11 — #65 keep the reviewer's checks as tests
 - After an approval, the scripts a reviewer ran that passed (real scripts: several steps, a pipe or a here-document; not the project's own check, not `ls`/`cat`/`git` and the like) are offered on a card: "Keep Grok's 3 checks as tests". One click sends the driver a request with the scripts, to write them as tests in the project's own style; it goes through the normal flow (sized small, so quick).
