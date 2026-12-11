@@ -5,6 +5,10 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — v009 released
+- Released **v009** (scoreboard, visual check). Universal binary, codesign OK, dmg VALID, version 9. Latest release.
+- Next: #39, reviewer roles.
+
 ### 2026-12-11 — #38 visual check
 - After a web project is built or fixed, the app takes a headless screenshot of the page (Chrome, Chromium, Brave or Edge, with a browser profile of its own inside `.consortium/`, 30 s limit) before the code review. Reviewers whose model can see images get it attached with a note to check it with their own eyes. The screenshot shows under the reply that built it ("What the page looks like"); click to enlarge.
 - Skipped quietly when the project isn't a web page, no browser is installed, or no one on the team can see images. Stop cancels it.
