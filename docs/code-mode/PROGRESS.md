@@ -5,6 +5,14 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — #29 Run button
+- The project panel has a **▶ Run** button; its tooltip says what it will do. Web pages open in the default browser (index.html, public/, src/, web/, or any .html). Other projects start in the Terminal tab with live output: `npm run dev` / `npm start` (installing first if node_modules is missing), `cargo run`, `godot --path .`, `go run .`, `python3 main.py`/`app.py`/`game.py`.
+- Human runs have no time limit (dev servers keep going), run in their own process group, and become **■ Stop** while running. Running again replaces the last run. They're separate from the chat's Stop, so stopping the models doesn't kill your server.
+- Only pages inside the project folder are opened (no symlinks out).
+- Tested: unit test for detection across project types; app launches cleanly. 24 tests pass.
+- Not yet checked on screen.
+- Next: audit (due: 6 items since the last one).
+
 ### 2026-12-11 — v006 released
 - Released **v006** (ideas, shared notes, earlier rounds, the RUN: fix). Universal binary, codesign OK, dmg VALID, version 6. Latest release.
 - Next: #29, a Run button.

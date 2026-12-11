@@ -1,17 +1,10 @@
-# Plan: #29 Run what was built
+# Plan: Audit (third)
 
 ## Goal
-One click runs the project: a web page opens in the browser; anything else starts in the Terminal tab.
+An honest, current comparison with Codex and Claude Code after #8, #26, #27, #29, #30 and #31, with every gap added to ROADMAP.
 
 ## Approach
-- `detect_run(root)`: package.json with `dev`/`start` → `npm run dev`/`npm start`; index.html → open it in the default browser; Cargo.toml → `cargo run`; main.py → `python3 main.py`; project.godot → `godot --path .`.
-- A ▶ Run button in the project panel header, with a tooltip naming what it runs.
-- Commands run like model commands (process group, streamed to the Terminal tab) but are started by the human, so there's no permission card. Running again stops the previous run first; Stop ends it.
-
-## Files
-- `consortium-rs/src/project.rs` — `detect_run`, `RunTarget{Open(path), Command(cmd)}`.
-- `consortium-rs/src/app.rs` — `Message::RunProject`, its handle.
-- `consortium-rs/src/views/project.rs` — the button.
-
-## Tests
-- Unit: detection for each project type.
+- Run the whole pipeline live on a sample project that's harder than the snake game: an existing project with a bug to fix and a feature to add (closer to everyday work than a fresh build).
+- Note what works, what's slow, what's clumsy.
+- Compare with what Codex and Claude Code offer today.
+- Invent at least two features only a multi-model app can have.

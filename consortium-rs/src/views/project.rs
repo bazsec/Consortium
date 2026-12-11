@@ -21,6 +21,7 @@ pub fn view<'a>(app: &'a App, chat: &'a Chat, p: Pal) -> Element<'a, Message> {
                 ]
                 .spacing(1)
                 .width(Length::Fill),
+                run_button(app, chat, folder, p),
                 small_button(Icon::Folder, "Open", Message::OpenFolder, p),
                 small_button(Icon::Pen, "Change", Message::PickFolder, p),
             ]
@@ -85,6 +86,21 @@ pub fn view<'a>(app: &'a App, chat: &'a Chat, p: Pal) -> Element<'a, Message> {
             ..Default::default()
         })
         .into()
+}
+
+/// ▶ Run, or ■ Stop while the project runs; the tooltip names what runs.
+fn run_button<'a>(app: &App, chat: &Chat, folder: &std::path::Path, p: Pal) -> Element<'a, Message> {
+    if app.project_running(&chat.id) {
+        return small_button(Icon::Stop, "Stop", Message::StopProject, p);
+    }
+    let target = crate::project::detect_run(folder);
+    let tip = target.as_ref().map_or("Not sure how to run this yet".to_string(), |t| t.label());
+    let ok = verdict_color(Verdict::Adopted, p);
+    let b = button(row![style::icon(Icon::Play, 12.0, ok), text("Run").size(11.5)].spacing(5).align_y(Alignment::Center))
+        .padding([4, 8])
+        .style(style::secondary(p))
+        .on_press_maybe(target.map(|_| Message::RunProject));
+    iced::widget::tooltip(b, container(text(tip).size(11.5).font(Font::MONOSPACE)).padding([4, 8]).style(style::panel(p, 8.0)), iced::widget::tooltip::Position::Bottom).into()
 }
 
 fn small_button<'a>(icon: Icon, label: &'a str, on: Message, p: Pal) -> Element<'a, Message> {

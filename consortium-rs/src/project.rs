@@ -769,6 +769,61 @@ pub fn detect_check(root: &Path) -> Option<String> {
     None
 }
 
+/// How the human runs the project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RunTarget {
+    /// Open this file (a web page) in the default app.
+    Open(String),
+    /// Start this command in the project folder, until it ends or is stopped.
+    Command(String),
+}
+
+impl RunTarget {
+    pub fn label(&self) -> String {
+        match self {
+            RunTarget::Open(rel) => format!("Open {rel}"),
+            RunTarget::Command(cmd) => cmd.clone(),
+        }
+    }
+}
+
+/// How to run the project, if it's clear.
+pub fn detect_run(root: &Path) -> Option<RunTarget> {
+    let has = |name: &str| root.join(name).is_file();
+    if has("package.json") {
+        let pkg = std::fs::read_to_string(root.join("package.json")).unwrap_or_default();
+        let json: serde_json::Value = serde_json::from_str(&pkg).unwrap_or_default();
+        let script = |n: &str| json["scripts"][n].is_string();
+        let install = if root.join("node_modules").is_dir() { "" } else { "npm install && " };
+        if script("dev") {
+            return Some(RunTarget::Command(format!("{install}npm run dev")));
+        }
+        if script("start") {
+            return Some(RunTarget::Command(format!("{install}npm start")));
+        }
+    }
+    if has("Cargo.toml") {
+        return Some(RunTarget::Command("cargo run".into()));
+    }
+    if has("project.godot") {
+        return Some(RunTarget::Command("godot --path .".into()));
+    }
+    if has("go.mod") {
+        return Some(RunTarget::Command("go run .".into()));
+    }
+    for main in ["main.py", "app.py", "game.py"] {
+        if has(main) {
+            return Some(RunTarget::Command(format!("python3 {main}")));
+        }
+    }
+    for page in ["index.html", "public/index.html", "src/index.html", "web/index.html"] {
+        if has(page) {
+            return Some(RunTarget::Open(page.into()));
+        }
+    }
+    list_files(root).into_iter().find(|f| f.ends_with(".html")).map(RunTarget::Open)
+}
+
 /// How long a command may run before it's stopped.
 const RUN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(180);
 /// Output kept from a command: the end, where errors usually are.
@@ -859,7 +914,18 @@ pub async fn run_command(root: std::path::PathBuf, cmd: String) -> RunResult {
 }
 
 /// Runs a command, handing each piece of output to `on_output` as it arrives.
-pub async fn run_command_live(root: std::path::PathBuf, cmd: String, mut on_output: impl FnMut(String)) -> RunResult {
+pub async fn run_command_live(root: std::path::PathBuf, cmd: String, on_output: impl FnMut(String)) -> RunResult {
+    run_command_for(root, cmd, Some(RUN_TIMEOUT), on_output).await
+}
+
+/// Like `run_command_live`, with a time limit of its own (None: until it ends
+/// or is stopped, for the human's own runs such as a dev server).
+pub async fn run_command_for(
+    root: std::path::PathBuf,
+    cmd: String,
+    limit: Option<std::time::Duration>,
+    mut on_output: impl FnMut(String),
+) -> RunResult {
     use tokio::io::AsyncReadExt;
     let child = tokio::process::Command::new("/bin/zsh")
         .arg("-lc")
@@ -878,7 +944,8 @@ pub async fn run_command_live(root: std::path::PathBuf, cmd: String, mut on_outp
     // Stop or a timeout ends everything the command started, not just the shell.
     let _group = child.id().map(KillGroup);
     let mut stdout = child.stdout.take().expect("piped stdout");
-    let deadline = tokio::time::Instant::now() + RUN_TIMEOUT;
+    // No limit: a deadline far enough away never comes.
+    let deadline = tokio::time::Instant::now() + limit.unwrap_or(std::time::Duration::from_secs(60 * 60 * 24 * 365));
     let mut output: Vec<u8> = Vec::new();
     let mut buf = [0u8; 4096];
     let mut timed_out = false;
@@ -996,6 +1063,25 @@ mod tests {
         // The code snapshot leaves the notes out.
         let snap = snapshot(&root);
         assert!(snap.contains("game.js") && !snap.contains("PLAN.md"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn detects_run() {
+        let root = std::env::temp_dir().join(format!("consortium-run-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("pages")).unwrap();
+        assert_eq!(detect_run(&root), None);
+        std::fs::write(root.join("pages/game.html"), "").unwrap();
+        assert_eq!(detect_run(&root), Some(RunTarget::Open("pages/game.html".into())));
+        std::fs::write(root.join("index.html"), "").unwrap();
+        assert_eq!(detect_run(&root), Some(RunTarget::Open("index.html".into())));
+        std::fs::write(root.join("main.py"), "").unwrap();
+        assert_eq!(detect_run(&root), Some(RunTarget::Command("python3 main.py".into())));
+        std::fs::write(root.join("package.json"), r#"{"scripts":{"start":"node server.js","dev":"vite"}}"#).unwrap();
+        assert_eq!(detect_run(&root), Some(RunTarget::Command("npm install && npm run dev".into())));
+        std::fs::create_dir_all(root.join("node_modules")).unwrap();
+        assert_eq!(detect_run(&root), Some(RunTarget::Command("npm run dev".into())));
         let _ = std::fs::remove_dir_all(&root);
     }
 

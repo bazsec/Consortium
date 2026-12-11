@@ -162,6 +162,13 @@ enum RunEvent {
     Done(Vec<(String, project::RunResult)>),
 }
 
+/// Progress from the human's own run of the project.
+#[derive(Debug, Clone)]
+pub enum ProjectRun {
+    Output(String),
+    Ended(Option<i32>),
+}
+
 /// What the human can do with an idea.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IdeaAction {
@@ -279,6 +286,8 @@ pub struct App {
     titling: Vec<String>,
     reviews: HashMap<String, Review>, // chat id -> review loop
     lookups: HashMap<String, Lookups>, // message id -> lookups so far
+    /// The human's own run of each chat's project, while it runs.
+    runs: HashMap<String, iced::task::Handle>,
     /// Replies whose earlier rounds are shown in full.
     pub expanded: std::collections::HashSet<String>,
     /// When each pending reply started, and what it's doing now.
@@ -362,6 +371,12 @@ pub enum Message {
     Undo(String),
     /// The human acts on a reviewer's idea (its index in the project's list).
     Idea(usize, IdeaAction),
+    /// Run the project the way it's meant to be run (open the page, start the app).
+    RunProject,
+    /// Stop the project's run.
+    StopProject,
+    /// Output from, or the end of, the human's own run of the project.
+    ProjectRun { chat_id: String, index: usize, event: ProjectRun },
     /// Show or fold a reply's earlier rounds.
     ToggleEarlier(String),
     /// The human's answer when reviewers still block the code.
@@ -447,6 +462,7 @@ impl App {
             fix_rounds: HashMap::new(),
             activity: HashMap::new(),
             expanded: std::collections::HashSet::new(),
+            runs: HashMap::new(),
             permission: HashMap::new(),
             commands: HashMap::new(),
             terminal: HashMap::new(),
@@ -1570,6 +1586,11 @@ impl App {
         }
     }
 
+    /// Whether the human's own run of this chat's project is going.
+    pub fn project_running(&self, chat_id: &str) -> bool {
+        self.runs.contains_key(chat_id)
+    }
+
     /// The Code mode step a chat is in, for the header.
     pub fn step_label(&self, chat_id: &str) -> Option<&'static str> {
         self.reviews.get(chat_id).map(|r| r.step.label())
@@ -2153,6 +2174,88 @@ impl App {
                         Task::none()
                     }
                 }
+            }
+            Message::RunProject => {
+                let Some(chat) = self.current_chat() else { return Task::none() };
+                let chat_id = chat.id.clone();
+                let Some(folder) = chat.project.folder.clone() else { return Task::none() };
+                match project::detect_run(&folder) {
+                    None => self.notify("Not sure how to run this project yet. Ask the models to add a README or a start script."),
+                    Some(project::RunTarget::Open(rel)) => {
+                        let path = folder.join(&rel);
+                        // Only a file inside the project, never a link out of it.
+                        let inside = path.canonicalize().ok().zip(folder.canonicalize().ok()).is_some_and(|(p, f)| p.starts_with(f));
+                        if !inside || path.is_symlink() {
+                            return self.notify("That page isn't inside the project folder.");
+                        }
+                        let _ = std::process::Command::new("/usr/bin/open").arg(&path).spawn();
+                        Task::none()
+                    }
+                    Some(project::RunTarget::Command(cmd)) => {
+                        // Running again replaces the last run.
+                        if let Some(old) = self.runs.remove(&chat_id) {
+                            old.abort();
+                        }
+                        let log = self.terminal.entry(chat_id.clone()).or_default();
+                        for entry in log.iter_mut().filter(|e| e.running && e.cmd.starts_with("▶ ")) {
+                            entry.running = false;
+                            entry.output.push_str("\n(stopped)");
+                        }
+                        log.push(RunLog { cmd: format!("▶ {cmd}"), output: String::new(), code: None, running: true });
+                        let index = log.len() - 1;
+                        self.panel_tab = PanelTab::Terminal;
+                        let stream = iced::stream::channel(64, async move |mut tx: futures::channel::mpsc::Sender<ProjectRun>| {
+                            let mut live = tx.clone();
+                            let r = project::run_command_for(folder, cmd, None, move |chunk| {
+                                let _ = live.try_send(ProjectRun::Output(chunk));
+                            })
+                            .await;
+                            let _ = futures::SinkExt::send(&mut tx, ProjectRun::Ended(r.code)).await;
+                        });
+                        let id = chat_id.clone();
+                        let (task, handle) = Task::run(stream, move |event| Message::ProjectRun { chat_id: id.clone(), index, event }).abortable();
+                        self.runs.insert(chat_id, handle);
+                        task
+                    }
+                }
+            }
+            Message::StopProject => {
+                let Some(id) = self.current.clone() else { return Task::none() };
+                if let Some(handle) = self.runs.remove(&id) {
+                    // Dropping the run kills everything it started.
+                    handle.abort();
+                }
+                if let Some(log) = self.terminal.get_mut(&id) {
+                    for entry in log.iter_mut().filter(|e| e.running && e.cmd.starts_with("▶ ")) {
+                        entry.running = false;
+                        entry.output.push_str("\n(stopped)");
+                    }
+                }
+                Task::none()
+            }
+            Message::ProjectRun { chat_id, index, event } => {
+                let Some(entry) = self.terminal.get_mut(&chat_id).and_then(|log| log.get_mut(index)) else { return Task::none() };
+                if !entry.running {
+                    return Task::none();
+                }
+                match event {
+                    ProjectRun::Output(chunk) => {
+                        entry.output.push_str(&chunk);
+                        if entry.output.len() > 24_000 {
+                            let mut cut = entry.output.len() - 12_000;
+                            while !entry.output.is_char_boundary(cut) {
+                                cut += 1;
+                            }
+                            entry.output.drain(..cut);
+                        }
+                    }
+                    ProjectRun::Ended(code) => {
+                        entry.running = false;
+                        entry.code = code;
+                        self.runs.remove(&chat_id);
+                    }
+                }
+                Task::none()
             }
             Message::ToggleEarlier(id) => {
                 if !self.expanded.remove(&id) {
