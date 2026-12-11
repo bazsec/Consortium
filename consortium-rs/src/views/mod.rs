@@ -3,6 +3,7 @@
 mod chat;
 mod onboarding;
 mod picker;
+mod project;
 mod settings;
 mod sidebar;
 

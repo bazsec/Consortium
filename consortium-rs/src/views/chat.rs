@@ -3,7 +3,7 @@
 use super::{BOLD, SEMIBOLD, avatar, logo, pill, truncate};
 use crate::app::{App, COMPOSER, MESSAGES_SCROLL, Message, PickerTarget};
 use crate::conductor::{self, Shown};
-use crate::data::{Author, Chat, ChatMessage, ModelKind, ReplyMode};
+use crate::data::{Author, Chat, ChatMessage, ModelKind, ReplyMode, Stage, Workspace};
 use crate::style::{self, Icon, Pal};
 use iced::keyboard::{self, key};
 use iced::widget::{
@@ -20,15 +20,16 @@ pub fn view(app: &App, p: Pal) -> Element<'_, Message> {
     };
     let busy = app.is_busy(&chat.id);
 
+    let code = chat.workspace == Workspace::Code;
     let body: Element<'_, Message> = if chat.messages.is_empty() {
-        empty_state(app, chat, p)
+        if code { code_empty_state(chat, p) } else { empty_state(app, chat, p) }
     } else {
+        let mut list = column(chat.messages.iter().map(|m| message_view(app, chat, m, p)));
+        if let Some(q) = chat.project.question.as_ref().filter(|_| code) {
+            list = list.push(question_card(q, busy, p));
+        }
         scrollable(
-            container(
-                column(chat.messages.iter().map(|m| message_view(app, chat, m, p)))
-                    .spacing(22)
-                    .max_width(CONTENT_WIDTH),
-            )
+            container(list.spacing(22).max_width(CONTENT_WIDTH))
             .center_x(Length::Fill)
             .padding(Padding { top: 28.0, bottom: 28.0, left: 28.0, right: 28.0 }),
         )
@@ -39,10 +40,102 @@ pub fn view(app: &App, p: Pal) -> Element<'_, Message> {
         .into()
     };
 
-    column![header(app, chat, busy, p), body, composer(app, chat, busy, p)]
+    let main = column![header(app, chat, busy, p), body, composer(app, chat, busy, p)]
         .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
+        .height(Length::Fill);
+    if code {
+        row![main, super::project::view(app, chat, p)].into()
+    } else {
+        main.into()
+    }
+}
+
+/// The driver and a reviewer disagree: the human picks.
+fn question_card<'a>(q: &'a crate::data::Question, busy: bool, p: Pal) -> Element<'a, Message> {
+    let options = column(q.options.iter().enumerate().map(|(i, (option, who))| {
+        let mut line = row![text(option).size(14).color(p.text).width(Length::Fill)].spacing(10).align_y(Alignment::Center);
+        if !who.is_empty() {
+            line = line.push(text(format!("{who}'s pick")).size(11.5).color(p.muted));
+        }
+        button(line)
+            .width(Length::Fill)
+            .padding([10, 14])
+            .style(style::secondary(p))
+            .on_press_maybe((!busy).then_some(Message::Choose(i)))
+            .into()
+    }))
+    .spacing(8);
+    container(
+        column![
+            row![
+                style::icon(Icon::Users, 15.0, p.accent),
+                text("Your call").size(12).font(SEMIBOLD).color(p.accent),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+            text(&q.text).size(16).font(SEMIBOLD).color(p.text),
+            options,
+            row![
+                text("Or type your own answer below.").size(12).color(p.faint),
+                space::horizontal(),
+                button(text("Let them argue one more round").size(12.5))
+                    .padding([6, 10])
+                    .style(style::ghost(p))
+                    .on_press_maybe((!busy).then_some(Message::AnotherRound)),
+            ]
+            .align_y(Alignment::Center),
+        ]
+        .spacing(12),
+    )
+    .padding(18)
+    .style(move |_| container::Style {
+        background: Some(p.surface.into()),
+        border: iced::Border { color: p.accent, width: 1.0, radius: 14.0.into() },
+        ..Default::default()
+    })
+    .into()
+}
+
+fn code_empty_state<'a>(chat: &'a Chat, p: Pal) -> Element<'a, Message> {
+    let driver = chat.driver().map(|d| d.name.as_str()).unwrap_or("The driver");
+    let reviewers: Vec<&str> = chat.reviewers().iter().map(|r| r.name.as_str()).collect();
+    let how = if reviewers.is_empty() {
+        format!("{driver} plans on its own. Switch on more models to have them check its work.")
+    } else {
+        format!("{driver} proposes a plan, then {} check it on their own and suggest better ideas. {driver} answers each point, and you settle any disagreement.", reviewers.join(", "))
+    };
+    let suggestions = [
+        ("Game", "Let's build a small space shooter that runs in the browser: one HTML file, keyboard controls, waves of enemies and a score."),
+        ("Game", "Plan a cozy farming game for the browser. Start with the smallest version that's fun to play."),
+        ("Review", "Look at this project and suggest the three most valuable improvements."),
+    ];
+    let cards = row(suggestions.into_iter().map(|(label, prompt)| {
+        button(column![text(label).size(12).font(SEMIBOLD).color(p.accent), text(prompt).size(13).color(p.muted)].spacing(6))
+            .width(Length::Fill)
+            .padding(14)
+            .style(style::secondary(p))
+            .on_press(Message::Suggest(prompt.to_string()))
+            .into()
+    }))
+    .spacing(10);
+    center(
+        column![
+            style::icon(Icon::Code, 44.0, p.accent),
+            text("Build it together").size(28).font(BOLD).color(p.text),
+            text(how).size(14.5).color(p.muted).center(),
+            text("Click a model's name in the header to switch it off; the driver button picks who leads.")
+                .size(13)
+                .color(p.faint)
+                .center(),
+            space().height(12),
+            cards,
+        ]
+        .spacing(10)
+        .max_width(CONTENT_WIDTH)
+        .align_x(Alignment::Center),
+    )
+    .padding(28)
+    .into()
 }
 
 fn header<'a>(app: &'a App, chat: &'a Chat, busy: bool, p: Pal) -> Element<'a, Message> {
@@ -55,6 +148,9 @@ fn header<'a>(app: &'a App, chat: &'a Chat, busy: bool, p: Pal) -> Element<'a, M
         .spacing(7)
         .align_y(Alignment::Center);
         let icon_color = if part.enabled { p.muted } else { p.faint };
+        if chat.workspace == Workspace::Code && chat.driver().is_some_and(|d| d.key() == part.key()) {
+            label = label.push(style::icon(Icon::Pen, 12.0, p.accent));
+        }
         if part.vision {
             label = label.push(style::icon(Icon::Eye, 12.0, icon_color));
         }
@@ -67,7 +163,13 @@ fn header<'a>(app: &'a App, chat: &'a Chat, busy: bool, p: Pal) -> Element<'a, M
             part.model_id,
             part.provider.label(),
             if artist.is_some() { "\nCan make images" } else { "" },
-            if part.enabled { "In the conversation" } else { "Muted" },
+            if chat.workspace == Workspace::Code && chat.driver().is_some_and(|d| d.key() == part.key()) {
+                "Driver: plans and writes the code"
+            } else if part.enabled {
+                "In the conversation"
+            } else {
+                "Muted"
+            },
             if part.enabled { "mute" } else { "unmute" },
         );
         let chip = tooltip(
@@ -130,9 +232,31 @@ fn header<'a>(app: &'a App, chat: &'a Chat, busy: bool, p: Pal) -> Element<'a, M
     .style(style::secondary(p))
     .on_press(Message::OpenPicker(PickerTarget::CurrentChat));
 
-    let mut title_row = row![text(truncate(&chat.title, 60)).size(15).font(SEMIBOLD).color(p.text)]
-        .spacing(10)
-        .align_y(Alignment::Center);
+    let workspace = row([(Workspace::Chat, Icon::Chat, "Chat"), (Workspace::Code, Icon::Code, "Code")].map(
+        |(w, icon, label)| {
+            let on = chat.workspace == w;
+            button(
+                row![
+                    style::icon(icon, 13.0, if on { p.accent } else { p.muted }),
+                    text(label).size(12.5).font(SEMIBOLD).color(if on { p.text } else { p.muted }),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
+            )
+            .padding([5, 10])
+            .style(style::option(p, on))
+            .on_press(Message::SetWorkspace(w))
+            .into()
+        },
+    ))
+    .spacing(2);
+
+    let mut title_row = row![
+        container(workspace).padding(3).style(style::panel(p, 12.0)),
+        text(truncate(&chat.title, 60)).size(15).font(SEMIBOLD).color(p.text),
+    ]
+    .spacing(12)
+    .align_y(Alignment::Center);
     if busy {
         title_row = title_row.push(pill("Live", p.accent_soft, p.accent));
     }
@@ -140,7 +264,9 @@ fn header<'a>(app: &'a App, chat: &'a Chat, busy: bool, p: Pal) -> Element<'a, M
     container(
         row![
             column![title_row, chips].spacing(10).width(Length::Fill),
-            container(mode).padding(3).style(style::panel(p, 12.0)),
+            if chat.workspace == Workspace::Code { driver_button(chat, busy, p) } else {
+                container(mode).padding(3).style(style::panel(p, 12.0)).into()
+            },
             manage,
         ]
         .spacing(12)
@@ -152,6 +278,33 @@ fn header<'a>(app: &'a App, chat: &'a Chat, busy: bool, p: Pal) -> Element<'a, M
         border: iced::Border { color: p.border, width: 1.0, radius: 0.0.into() },
         ..Default::default()
     })
+    .into()
+}
+
+fn driver_button<'a>(chat: &'a Chat, busy: bool, p: Pal) -> Element<'a, Message> {
+    let name = chat.driver().map(|d| d.name.clone()).unwrap_or_else(|| "nobody".into());
+    tooltip(
+        button(
+            row![
+                style::icon(Icon::Pen, 13.0, p.accent),
+                text("Driver").size(12.5).color(p.muted),
+                text(name).size(12.5).font(SEMIBOLD).color(p.text),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
+        )
+        .padding([6, 11])
+        .style(style::secondary(p))
+        .on_press_maybe((!busy).then_some(Message::CycleDriver)),
+        container(
+            text("The driver plans and writes the code; everyone else switched on reviews it.\nClick to pick the next model.")
+                .size(11.5)
+                .color(p.text),
+        )
+        .padding([6, 10])
+        .style(style::panel(p, 8.0)),
+        tooltip::Position::Bottom,
+    )
     .into()
 }
 
@@ -229,6 +382,20 @@ fn message_view<'a>(app: &'a App, chat: &'a Chat, m: &'a ChatMessage, p: Pal) ->
             }
             row![space::horizontal(), body].into()
         }
+        Author::Model { name, color, .. } if m.stage == Some(Stage::Approve) => {
+            let color = style::avatar(*color);
+            let mut line = row![
+                avatar(name, color, 22.0),
+                style::icon(Icon::Check, 14.0, super::project::verdict_color(crate::data::Verdict::Adopted, p)),
+                text(format!("{name} approves the plan")).size(13).font(SEMIBOLD).color(p.muted),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center);
+            if !m.content.is_empty() {
+                line = line.push(text(truncate(&m.content, 120)).size(13).color(p.faint));
+            }
+            container(line).padding(Padding { left: 5.0, ..Default::default() }).into()
+        }
         Author::Model { provider, model_id, name, color } => {
             let color = style::avatar(*color);
             let kind = chat
@@ -240,13 +407,20 @@ fn message_view<'a>(app: &'a App, chat: &'a Chat, m: &'a ChatMessage, p: Pal) ->
                 .map(|t| t.with_timezone(&chrono::Local).format("%-I:%M %p").to_string())
                 .unwrap_or_default();
 
-            let mut meta = row![
-                text(name).size(14).font(SEMIBOLD).color(p.text),
-                text(truncate(model_id, 48)).size(11.5).color(p.faint),
-                space::horizontal(),
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center);
+            let mut meta = row![text(name).size(14).font(SEMIBOLD).color(p.text)].spacing(8).align_y(Alignment::Center);
+            if let Some(stage) = m.stage {
+                let tint = match stage {
+                    Stage::Critique => Color::from_rgb8(0xd9, 0xa4, 0x41),
+                    Stage::Final => Color::from_rgb8(0x3f, 0xb9, 0x8a),
+                    _ => p.accent,
+                };
+                meta = meta.push(
+                    container(text(stage.label()).size(10.5).font(SEMIBOLD))
+                        .padding([1, 7])
+                        .style(style::badge(Color { a: 0.16, ..tint }, tint)),
+                );
+            }
+            meta = meta.push(text(truncate(model_id, 48)).size(11.5).color(p.faint)).push(space::horizontal());
             if !m.pending && !m.error && !m.content.is_empty() {
                 meta = meta.push(
                     button(text("Copy").size(11.5))
@@ -274,10 +448,29 @@ fn message_view<'a>(app: &'a App, chat: &'a Chat, m: &'a ChatMessage, p: Pal) ->
                 }
             };
 
-            row![
-                avatar(name, color, 32.0),
-                column![meta, content].spacing(6).width(Length::Fill),
-            ]
+            let mut body = column![meta, content].spacing(6).width(Length::Fill);
+            let decided: Vec<_> = chat.project.decisions.iter().filter(|d| d.source == m.id).collect();
+            if !decided.is_empty() {
+                body = body.push(
+                    column(decided.into_iter().map(|d| {
+                        let tint = super::project::verdict_color(d.verdict, p);
+                        let mut line = row![
+                            container(text(d.verdict.label()).size(10.5).font(SEMIBOLD))
+                                .padding([1, 7])
+                                .style(style::badge(Color { a: 0.16, ..tint }, tint)),
+                            text(&d.text).size(13).color(p.text).width(Length::Fill),
+                        ]
+                        .spacing(8);
+                        if !d.by.is_empty() {
+                            line = line.push(text(&d.by).size(12).color(p.muted));
+                        }
+                        line.into()
+                    }))
+                    .spacing(6)
+                    .padding([10, 12]),
+                );
+            }
+            row![avatar(name, color, 32.0), body]
             .spacing(14)
             .into()
         }
@@ -343,8 +536,14 @@ fn images<'a>(paths: &'a [std::path::PathBuf], width: f32) -> Element<'a, Messag
 
 fn composer<'a>(app: &'a App, chat: &'a Chat, busy: bool, p: Pal) -> Element<'a, Message> {
     let enabled = chat.participants.iter().filter(|x| x.enabled).count();
+    let code = chat.workspace == Workspace::Code;
     let placeholder = match enabled {
         0 => "Add a model to start chatting…".to_string(),
+        _ if code => match (chat.driver(), chat.reviewers().len()) {
+            (Some(d), 0) => format!("Describe what to build — {} plans it…", d.name),
+            (Some(d), n) => format!("Describe what to build — {} plans, {n} review…", d.name),
+            (None, _) => "Switch on a chat model to drive…".to_string(),
+        },
         1 => "Message the model…".to_string(),
         n => format!("Message all {n} models — or @mention one…"),
     };
@@ -411,16 +610,30 @@ fn composer<'a>(app: &'a App, chat: &'a Chat, busy: bool, p: Pal) -> Element<'a,
     };
 
     let chat_models = chat.participants.iter().filter(|x| x.enabled && x.kind == ModelKind::Chat).count();
+    let has_plan = chat.messages.iter().any(|m| m.stage.is_some());
+    let (label, tip, action) = if code {
+        (
+            "Review again",
+            "Have the reviewers check the latest plan again, then the driver answers",
+            (!busy && !chat.reviewers().is_empty() && has_plan).then_some(Message::AnotherRound),
+        )
+    } else {
+        (
+            "Discuss",
+            "Let the models respond to each other for a round",
+            (!busy && chat_models >= 2 && !chat.messages.is_empty()).then_some(Message::Discuss),
+        )
+    };
     let discuss = tooltip(
         button(
-            row![style::icon(Icon::Sparkles, 14.0, p.text), text("Discuss").size(13).font(SEMIBOLD)]
+            row![style::icon(Icon::Sparkles, 14.0, p.text), text(label).size(13).font(SEMIBOLD)]
                 .spacing(6)
                 .align_y(Alignment::Center),
         )
         .padding([8, 12])
         .style(style::secondary(p))
-        .on_press_maybe((!busy && chat_models >= 2 && !chat.messages.is_empty()).then_some(Message::Discuss)),
-        container(text("Let the models respond to each other for a round").size(12).color(p.text))
+        .on_press_maybe(action),
+        container(text(tip).size(12).color(p.text))
             .padding([5, 9])
             .style(style::panel(p, 8.0)),
         tooltip::Position::Top,

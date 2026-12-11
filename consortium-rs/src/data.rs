@@ -574,6 +574,100 @@ pub struct ChatMessage {
     /// Still being written by a model (never persisted as true).
     #[serde(skip)]
     pub pending: bool,
+    /// In Code mode: which step of the review loop this message is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage: Option<Stage>,
+}
+
+/// Chat mode is a conversation; Code mode is a project the models check
+/// each other's work on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum Workspace {
+    #[default]
+    Chat,
+    Code,
+}
+
+/// Steps of the Code mode loop: the driver proposes, the others critique
+/// independently, the driver answers each point.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Stage {
+    Plan,
+    Critique,
+    Approve,
+    Response,
+    Final,
+}
+
+impl Stage {
+    pub fn label(self) -> &'static str {
+        match self {
+            Stage::Plan => "Plan",
+            Stage::Critique => "Review",
+            Stage::Approve => "Approves",
+            Stage::Response => "Answers the review",
+            Stage::Final => "Final plan",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Verdict {
+    /// The driver took someone's suggestion.
+    Adopted,
+    /// The driver kept its own approach over a suggestion.
+    Kept,
+    /// The human settled a disagreement.
+    Chosen,
+    /// Everyone approved the plan.
+    Agreed,
+}
+
+impl Verdict {
+    pub fn label(self) -> &'static str {
+        match self {
+            Verdict::Adopted => "Adopted",
+            Verdict::Kept => "Kept",
+            Verdict::Chosen => "You chose",
+            Verdict::Agreed => "Agreed",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Decision {
+    pub verdict: Verdict,
+    pub text: String,
+    /// Whose idea it was, if anyone's in particular.
+    #[serde(default)]
+    pub by: String,
+    #[serde(default)]
+    pub why: String,
+    pub at: i64,
+    /// The message it was decided in, if any.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source: String,
+}
+
+/// A disagreement the driver couldn't settle: the human picks.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Question {
+    pub text: String,
+    /// (option, who argued for it)
+    pub options: Vec<(String, String)>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Project {
+    #[serde(default)]
+    pub folder: Option<PathBuf>,
+    /// Participant key of the model that writes the plan and the code.
+    #[serde(default)]
+    pub driver: Option<String>,
+    #[serde(default)]
+    pub decisions: Vec<Decision>,
+    #[serde(default)]
+    pub question: Option<Question>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -588,6 +682,31 @@ pub struct Chat {
     pub mode: ReplyMode,
     pub participants: Vec<Participant>,
     pub messages: Vec<ChatMessage>,
+    #[serde(default)]
+    pub workspace: Workspace,
+    #[serde(default)]
+    pub project: Project,
+}
+
+impl Chat {
+    /// The Code mode driver: the chosen one if it's still in the chat and
+    /// switched on, else the first switched-on chat model.
+    pub fn driver(&self) -> Option<&Participant> {
+        let on = |p: &&Participant| p.enabled && p.kind == ModelKind::Chat;
+        self.project
+            .driver
+            .as_ref()
+            .and_then(|k| self.participants.iter().filter(on).find(|p| &p.key() == k))
+            .or_else(|| self.participants.iter().find(on))
+    }
+
+    pub fn reviewers(&self) -> Vec<&Participant> {
+        let driver = self.driver().map(|d| d.key());
+        self.participants
+            .iter()
+            .filter(|p| p.enabled && p.kind == ModelKind::Chat && Some(p.key()) != driver)
+            .collect()
+    }
 }
 
 pub const NEW_CHAT_TITLE: &str = "New chat";
@@ -612,6 +731,8 @@ impl Chat {
             mode: ReplyMode::AllAtOnce,
             participants,
             messages: Vec::new(),
+            workspace: Workspace::Chat,
+            project: Project::default(),
         }
     }
 }

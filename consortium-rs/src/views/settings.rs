@@ -65,6 +65,38 @@ pub fn view(app: &App, p: Pal) -> Element<'_, Message> {
         ]
         .spacing(10),
         column![label("Appearance"), theme].spacing(10),
+        column![
+            label("Updates"),
+            row![
+                text(match &app.updater {
+                    crate::app::Updater::Checking => "Checking GitHub…".to_string(),
+                    crate::app::Updater::UpToDate => format!("Consortium {} — you're up to date.", crate::update::current()),
+                    crate::app::Updater::Available(r) => format!("{} is available (you have {}).", r.version, crate::update::current()),
+                    crate::app::Updater::Downloading(v) => format!("Updating to {v}…"),
+                    crate::app::Updater::Failed(e) => format!("Couldn't update: {e}"),
+                    crate::app::Updater::Idle => format!("Consortium {}", crate::update::current()),
+                })
+                .size(13)
+                .color(p.muted)
+                .width(Length::Fill),
+                if let crate::app::Updater::Available(_) = app.updater {
+                    button(text("Update now").size(12.5).font(SEMIBOLD))
+                        .padding([5, 10])
+                        .style(style::primary(p))
+                        .on_press(Message::InstallUpdate)
+                } else {
+                    button(text("Check for updates").size(12.5).font(SEMIBOLD))
+                        .padding([5, 10])
+                        .style(style::secondary(p))
+                        .on_press_maybe((!matches!(app.updater, crate::app::Updater::Checking | crate::app::Updater::Downloading(_)))
+                            .then_some(Message::CheckUpdates { manual: true }))
+                },
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+            hint("Consortium checks GitHub for new releases each time it starts."),
+        ]
+        .spacing(8),
     ]
     .spacing(22);
 

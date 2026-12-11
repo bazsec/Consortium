@@ -4,6 +4,8 @@ mod api;
 mod app;
 mod conductor;
 mod data;
+mod project;
+mod update;
 mod style;
 mod views;
 

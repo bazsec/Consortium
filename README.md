@@ -28,12 +28,14 @@
 
 ## Install (macOS)
 
-1. Download `Consortium-<version>-mac.dmg` from [Releases](https://github.com/bazsec/Consortium/releases/latest) and drag **Consortium** into Applications. It runs on both Apple Silicon and Intel Macs.
+1. Download `Consortium-v<number>-mac.dmg` from [Releases](https://github.com/bazsec/Consortium/releases/latest) and drag **Consortium** into Applications. It runs on both Apple Silicon and Intel Macs.
 2. The app isn't notarized by Apple, so the first time you open it macOS blocks it. Go to **System Settings → Privacy & Security** and click **Open Anyway**. Or run:
    ```bash
    xattr -dr com.apple.quarantine /Applications/Consortium.app
    ```
 3. Add at least one API key when the app asks.
+
+After that, Consortium updates itself: when a new release is out it offers **Update now** in the sidebar.
 
 ## Development
 
@@ -42,7 +44,9 @@ The app lives in [`consortium-rs/`](consortium-rs):
 ```bash
 cd consortium-rs
 cargo run                     # run in development
-scripts/package-mac.sh        # build dist/Consortium-<version>-mac.dmg
+scripts/package-mac.sh        # build dist/Consortium-v001-mac.dmg
 ```
+
+Releases are numbered v001, v002, … Cargo needs a version like `1.0.0`, so build N is stored as `N.0.0` in `Cargo.toml`. To release the next build, bump that first number, run the script, and publish a GitHub release tagged `v00N` with the `.dmg` and `.zip` attached. The in-app updater looks for the newest tag and its `-mac.zip`.
 
 The original Electron/React version is still at the repository root for reference.

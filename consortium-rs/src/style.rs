@@ -419,6 +419,12 @@ pub enum Icon {
     Sun,
     Key,
     Check,
+    Code,
+    Folder,
+    File,
+    Pen,
+    Back,
+    Refresh,
 }
 
 impl Icon {
@@ -441,6 +447,12 @@ impl Icon {
             Icon::Sun => r#"<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>"#,
             Icon::Key => r#"<circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3L21 2M17 6l3 3M14 9l2 2"/>"#,
             Icon::Check => r#"<path d="M20 6L9 17l-5-5"/>"#,
+            Icon::Code => r#"<path d="M16 18l6-6-6-6M8 6l-6 6 6 6"/>"#,
+            Icon::Folder => r#"<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>"#,
+            Icon::File => r#"<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/>"#,
+            Icon::Pen => r#"<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>"#,
+            Icon::Back => r#"<path d="M19 12H5M12 19l-7-7 7-7"/>"#,
+            Icon::Refresh => r#"<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>"#,
         }
     }
 

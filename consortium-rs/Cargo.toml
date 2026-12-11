@@ -1,6 +1,6 @@
 [package]
 name = "consortium"
-version = "0.2.0"
+version = "1.0.0"
 edition = "2024"
 description = "Multi-model, multi-modal AI group chat powered by Together AI"
 license = "MIT"
@@ -8,7 +8,7 @@ license = "MIT"
 [dependencies]
 iced = { version = "0.14", features = ["tokio", "markdown", "highlighter", "image", "svg", "advanced"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "stream", "rustls", "http2", "charset"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "time", "process"] }
 futures = "0.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

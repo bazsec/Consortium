@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
 # Builds Consortium.app (Apple Silicon + Intel) and packs it into a .dmg and .zip.
-# Usage: scripts/package-mac.sh            -> dist/Consortium-<version>-mac.dmg
+# Usage: scripts/package-mac.sh            -> dist/Consortium-v001-mac.dmg
+#
+# Releases are numbered v001, v002, … To make the next one, raise the first
+# number of `version` in Cargo.toml (build 2 is "2.0.0"), then run this and
+# tag the release v002.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+BUILD=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2 | cut -d. -f1)
+VERSION=$(printf 'v%03d' "$BUILD")
 OUT=dist
 APP="$OUT/Consortium.app"
 
@@ -37,8 +42,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleName</key><string>Consortium</string>
   <key>CFBundleDisplayName</key><string>Consortium</string>
   <key>CFBundleIdentifier</key><string>com.bazsec.Consortium</string>
-  <key>CFBundleVersion</key><string>$VERSION</string>
-  <key>CFBundleShortVersionString</key><string>$VERSION</string>
+  <key>CFBundleVersion</key><string>$BUILD</string>
+  <key>CFBundleShortVersionString</key><string>$BUILD</string>
   <key>CFBundleExecutable</key><string>Consortium</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>

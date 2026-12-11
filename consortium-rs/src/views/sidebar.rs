@@ -59,12 +59,18 @@ pub fn view(app: &App, p: Pal) -> Element<'_, Message> {
     .align_y(Alignment::Center)
     .padding([4, 4]);
 
+    let mut bottom = column![].spacing(10);
+    if let Some(banner) = update_banner(app, p) {
+        bottom = bottom.push(banner);
+    }
+    bottom = bottom.push(footer);
+
     container(
         column![
             header,
             new_chat,
             scrollable(list).height(Length::Fill).style(style::scroller(p)),
-            footer,
+            bottom,
         ]
         .spacing(14)
         .padding([16, 12]),
@@ -83,12 +89,54 @@ fn section<'a>(label: &'a str, p: Pal) -> Element<'a, Message> {
     text(label.to_uppercase()).size(10.5).font(SEMIBOLD).color(p.faint).into()
 }
 
+fn update_banner<'a>(app: &'a App, p: Pal) -> Option<Element<'a, Message>> {
+    use crate::app::Updater;
+    let (title, detail, action): (String, String, Option<Message>) = match &app.updater {
+        Updater::Available(r) => (
+            format!("{} is available", r.version),
+            format!("You have {}. Installs and restarts in a few seconds.", crate::update::current()),
+            Some(Message::InstallUpdate),
+        ),
+        Updater::Downloading(v) => (format!("Updating to {v}…"), "Consortium will restart by itself.".into(), None),
+        Updater::Failed(e) => ("Update failed".into(), truncate(e, 120), Some(Message::CheckUpdates { manual: true })),
+        _ => return None,
+    };
+    let mut col = column![
+        text(title).size(13).font(SEMIBOLD).color(p.text),
+        text(detail).size(11.5).color(p.muted),
+    ]
+    .spacing(4);
+    if let Some(action) = action {
+        let label = if matches!(app.updater, Updater::Failed(_)) { "Try again" } else { "Update now" };
+        col = col.push(
+            button(text(label).size(12.5).font(SEMIBOLD))
+                .padding([6, 12])
+                .style(style::primary(p))
+                .on_press(action),
+        );
+    }
+    Some(
+        container(col)
+            .width(Length::Fill)
+            .padding(12)
+            .style(move |_| container::Style {
+                background: Some(p.surface.into()),
+                border: iced::Border { color: p.accent, width: 1.0, radius: 12.0.into() },
+                ..Default::default()
+            })
+            .into(),
+    )
+}
+
 fn chat_row<'a>(app: &'a App, chat: &'a Chat, p: Pal) -> Element<'a, Message> {
     let selected = app.current.as_deref() == Some(chat.id.as_str());
     let busy = app.is_busy(&chat.id);
     let mut line = row![].spacing(6).align_y(Alignment::Center);
     if busy {
         line = line.push(container(text("")).width(7).height(7).style(style::dot(p.accent)));
+    }
+    if chat.workspace == crate::data::Workspace::Code {
+        line = line.push(style::icon(Icon::Code, 12.0, if selected { p.accent } else { p.faint }));
     }
     line = line.push(
         text(truncate(&chat.title, if selected { 21 } else { 26 }))

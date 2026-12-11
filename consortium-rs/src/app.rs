@@ -1,9 +1,12 @@
 //! Application state and update logic.
 
 use crate::api::{self, StreamEvent};
-use crate::conductor;
+use crate::conductor::{self, Cue};
+use crate::project;
+use crate::update;
 use crate::data::{
-    self, Author, Chat, ChatMessage, ModelInfo, ModelKind, NEW_CHAT_TITLE, Provider, ReplyMode, Settings, Store,
+    self, Author, Chat, ChatMessage, Decision, ModelInfo, ModelKind, NEW_CHAT_TITLE, Provider, ReplyMode, Settings,
+    Stage, Store, Verdict, Workspace,
 };
 use crate::views;
 use iced::keyboard::{self, key};
@@ -89,7 +92,44 @@ pub struct Rendered {
 struct Turn {
     chat_id: String,
     participant: String,
-    nudge: bool,
+    cue: Cue,
+}
+
+/// Where a Code mode chat is in its plan → review → answer loop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Step {
+    Planning,
+    Critiquing,
+    Responding,
+    Settling,
+}
+
+struct Review {
+    step: Step,
+    /// Replies of the current step still being written.
+    waiting: std::collections::HashSet<String>,
+    /// Set while a step's turns are being started, so an instant failure
+    /// doesn't end the step early.
+    starting: bool,
+}
+
+/// The built-in updater's state.
+#[derive(Debug, Clone, Default)]
+pub enum Updater {
+    #[default]
+    Idle,
+    Checking,
+    UpToDate,
+    Available(update::Release),
+    Downloading(String),
+    Failed(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PanelTab {
+    #[default]
+    Files,
+    Decisions,
 }
 
 pub struct App {
@@ -116,6 +156,15 @@ pub struct App {
     pub painting: std::collections::HashSet<String>,
     queue: VecDeque<Turn>,
     titling: Vec<String>,
+    reviews: HashMap<String, Review>, // chat id -> review loop
+
+    /// Code mode panel for the current chat.
+    pub files: Vec<String>,
+    files_for: Option<PathBuf>,
+    pub panel_tab: PanelTab,
+    pub updater: Updater,
+    /// (relative path, contents) of the file being previewed.
+    pub preview: Option<(String, String)>,
 
     pub picker: Option<Picker>,
     pub settings_open: bool,
@@ -154,6 +203,23 @@ pub enum Message {
     RemoveAttachment(usize),
     ToggleParticipant(String),
     SetMode(ReplyMode),
+    // Code mode
+    SetWorkspace(Workspace),
+    PickFolder,
+    FolderPicked(Option<PathBuf>),
+    OpenFolder,
+    CycleDriver,
+    Choose(usize),
+    AnotherRound,
+    PanelTab(PanelTab),
+    RefreshFiles,
+    OpenFile(String),
+    CloseFile,
+    // Updates
+    CheckUpdates { manual: bool },
+    UpdateChecked { manual: bool, result: Result<Option<update::Release>, String> },
+    InstallUpdate,
+    UpdateDownloaded(Result<PathBuf, String>),
     Link(markdown::Uri),
     OpenImage(PathBuf),
     Copy(String),
@@ -213,6 +279,12 @@ impl App {
             painting: Default::default(),
             queue: VecDeque::new(),
             titling: Vec::new(),
+            reviews: HashMap::new(),
+            files: Vec::new(),
+            files_for: None,
+            panel_tab: PanelTab::default(),
+            updater: Updater::Idle,
+            preview: None,
             picker: None,
             settings_open: false,
             show_keys: false,
@@ -226,7 +298,11 @@ impl App {
             if app.current.is_none() {
                 app.new_chat();
             }
-            Task::batch([app.load_models(), operation::focus(COMPOSER)])
+            Task::batch([
+                app.load_models(),
+                operation::focus(COMPOSER),
+                Task::done(Message::CheckUpdates { manual: false }),
+            ])
         } else {
             Task::none()
         };
@@ -254,7 +330,26 @@ impl App {
     }
 
     pub fn is_busy(&self, chat_id: &str) -> bool {
-        self.running.values().any(|(c, _)| c == chat_id) || self.queue.iter().any(|t| t.chat_id == chat_id)
+        self.running.values().any(|(c, _)| c == chat_id)
+            || self.queue.iter().any(|t| t.chat_id == chat_id)
+            || self.reviews.contains_key(chat_id)
+    }
+
+    /// Keeps the file list in step with the current chat's project folder.
+    fn sync_files(&mut self) {
+        let folder = self
+            .current_chat()
+            .filter(|c| c.workspace == Workspace::Code)
+            .and_then(|c| c.project.folder.clone());
+        if folder != self.files_for {
+            self.files = folder.as_deref().map(project::list_files).unwrap_or_default();
+            self.files_for = folder;
+            self.preview = None;
+        }
+    }
+
+    fn refresh_files(&mut self) {
+        self.files = self.files_for.as_deref().map(project::list_files).unwrap_or_default();
     }
 
     /// Looks a model up by its "provider:id" key.
@@ -550,9 +645,16 @@ impl App {
             return self.notify("Add or enable at least one model to start chatting.");
         }
 
+        let code = self.current_chat().is_some_and(|c| c.workspace == Workspace::Code);
+        let mentions = self.current_chat().is_some_and(|c| {
+            c.participants.iter().any(|p| p.enabled && text.to_lowercase().contains(&format!("@{}", p.name.to_lowercase())))
+        });
+
         let images = std::mem::take(&mut self.attachments);
         self.composer = text_editor::Content::new();
         let Some(chat) = self.chat_mut(&chat_id) else { return Task::none() };
+        // A new message supersedes an open question.
+        chat.project.question = None;
         chat.messages.push(ChatMessage {
             id: data::new_id(),
             author: Author::User,
@@ -561,6 +663,7 @@ impl App {
             timestamp: data::now(),
             error: false,
             pending: false,
+            stage: None,
         });
         let responders: Vec<(String, ModelKind)> = conductor::responders(chat, &text)
             .into_iter()
@@ -570,6 +673,11 @@ impl App {
         let mode = chat.mode;
         self.touch(&chat_id);
         self.save_chat(&chat_id);
+
+        // Code mode: the driver plans first and the others review it.
+        if code && !mentions {
+            return Task::batch([operation::snap_to_end(MESSAGES_SCROLL), self.begin_step(&chat_id, Step::Planning)]);
+        }
 
         let mut tasks = vec![operation::snap_to_end(MESSAGES_SCROLL)];
         // Asked for a picture: brands that can draw answer with one; the
@@ -589,14 +697,14 @@ impl App {
         match mode {
             ReplyMode::AllAtOnce => {
                 for key in talkers {
-                    tasks.push(self.start_turn(&chat_id, &key, false));
+                    tasks.push(self.start_turn(&chat_id, &key, Cue::Reply));
                 }
             }
             ReplyMode::Roundtable => {
                 self.queue.extend(talkers.into_iter().map(|participant| Turn {
                     chat_id: chat_id.clone(),
                     participant,
-                    nudge: false,
+                    cue: Cue::Reply,
                 }));
                 tasks.push(self.next_turn());
             }
@@ -623,7 +731,7 @@ impl App {
         self.queue.extend(talkers.into_iter().map(|participant| Turn {
             chat_id: chat_id.clone(),
             participant,
-            nudge: true,
+            cue: Cue::Discuss,
         }));
         Task::batch([self.next_turn(), operation::snap_to_end(MESSAGES_SCROLL)])
     }
@@ -631,13 +739,120 @@ impl App {
     fn next_turn(&mut self) -> Task<Message> {
         while let Some(turn) = self.queue.pop_front() {
             if self.chats.iter().any(|c| c.id == turn.chat_id) {
-                return self.start_turn(&turn.chat_id, &turn.participant, turn.nudge);
+                return self.start_turn(&turn.chat_id, &turn.participant, turn.cue);
             }
         }
         Task::none()
     }
 
-    fn placeholder(&mut self, chat_id: &str, key: &str) -> Option<String> {
+    // ---------- Code mode review loop ----------
+
+    /// Starts one step of the loop: the driver plans / answers / settles, or
+    /// every reviewer critiques at once (so none sees another's take first).
+    fn begin_step(&mut self, chat_id: &str, step: Step) -> Task<Message> {
+        let Some(chat) = self.chats.iter().find(|c| c.id == chat_id) else { return Task::none() };
+        let Some(driver) = chat.driver().map(|d| d.key()) else {
+            self.reviews.remove(chat_id);
+            return self.notify("Switch on at least one chat model to drive the project.");
+        };
+        let (keys, cue) = match step {
+            Step::Planning => (vec![driver], Cue::Plan),
+            Step::Responding => (vec![driver], Cue::Respond),
+            Step::Settling => (vec![driver], Cue::Settle),
+            Step::Critiquing => (chat.reviewers().iter().map(|p| p.key()).collect(), Cue::Critique),
+        };
+        if keys.is_empty() {
+            self.reviews.remove(chat_id);
+            self.save_chat(chat_id);
+            return Task::none();
+        }
+        self.reviews.insert(chat_id.to_string(), Review { step, waiting: Default::default(), starting: true });
+        let tasks: Vec<Task<Message>> = keys.iter().map(|k| self.start_turn(chat_id, k, cue)).collect();
+        let mut tasks = tasks;
+        if let Some(r) = self.reviews.get_mut(chat_id) {
+            r.starting = false;
+            if r.waiting.is_empty() {
+                tasks.push(self.advance(chat_id));
+            }
+        }
+        Task::batch(tasks)
+    }
+
+    /// A step finished: decide what happens next.
+    fn advance(&mut self, chat_id: &str) -> Task<Message> {
+        let Some(review) = self.reviews.remove(chat_id) else { return Task::none() };
+        let Some(chat) = self.chats.iter().find(|c| c.id == chat_id) else { return Task::none() };
+        let driver_name = chat.driver().map(|d| d.name.clone()).unwrap_or_default();
+        // The step's own replies: everything after the last message from
+        // someone in another role.
+        let last = |stages: &[Stage]| {
+            chat.messages
+                .iter()
+                .rev()
+                .take_while(|m| m.stage.is_some_and(|s| stages.contains(&s)))
+                .filter(|m| !m.error)
+                .count()
+        };
+        match review.step {
+            Step::Planning => {
+                let ok = chat.messages.last().is_some_and(|m| m.stage == Some(Stage::Plan) && !m.error);
+                if ok { self.begin_step(chat_id, Step::Critiquing) } else { self.end_review(chat_id) }
+            }
+            Step::Critiquing => {
+                let round: Vec<&ChatMessage> = chat
+                    .messages
+                    .iter()
+                    .rev()
+                    .take_while(|m| matches!(m.stage, Some(Stage::Critique | Stage::Approve)) || m.error)
+                    .collect();
+                let objections = round.iter().filter(|m| m.stage == Some(Stage::Critique) && !m.error).count();
+                if objections > 0 {
+                    return self.begin_step(chat_id, Step::Responding);
+                }
+                if last(&[Stage::Approve]) > 0 {
+                    let names: Vec<String> = round
+                        .iter()
+                        .rev()
+                        .filter_map(|m| match &m.author {
+                            Author::Model { name, .. } if m.stage == Some(Stage::Approve) => Some(name.clone()),
+                            _ => None,
+                        })
+                        .collect();
+                    let plan = chat
+                        .messages
+                        .iter()
+                        .rev()
+                        .find(|m| matches!(m.stage, Some(Stage::Plan | Stage::Response | Stage::Final)))
+                        .map(|m| summary(&m.content))
+                        .unwrap_or_default();
+                    let decision = Decision {
+                        verdict: Verdict::Agreed,
+                        text: if plan.is_empty() { format!("{driver_name}'s plan") } else { plan },
+                        by: names.join(", "),
+                        why: String::new(),
+                        at: data::now(),
+                        source: String::new(),
+                    };
+                    if let Some(c) = self.chat_mut(chat_id) {
+                        c.project.decisions.push(decision);
+                    }
+                }
+                self.end_review(chat_id)
+            }
+            Step::Responding | Step::Settling => self.end_review(chat_id),
+        }
+    }
+
+    fn end_review(&mut self, chat_id: &str) -> Task<Message> {
+        self.reviews.remove(chat_id);
+        if self.is_busy(chat_id) {
+            return Task::none();
+        }
+        self.save_chat(chat_id);
+        self.maybe_title(chat_id)
+    }
+
+    fn placeholder(&mut self, chat_id: &str, key: &str, stage: Option<Stage>) -> Option<String> {
         let chat = self.chat_mut(chat_id)?;
         let p = chat.participants.iter().find(|p| p.key() == key)?;
         let id = data::new_id();
@@ -655,6 +870,7 @@ impl App {
             timestamp: data::now(),
             error: false,
             pending: true,
+            stage,
         });
         Some(id)
     }
@@ -669,15 +885,24 @@ impl App {
         }
     }
 
-    fn start_turn(&mut self, chat_id: &str, key: &str, nudge: bool) -> Task<Message> {
+    fn start_turn(&mut self, chat_id: &str, key: &str, cue: Cue) -> Task<Message> {
         let user_name = self.user_name();
         let Some(chat) = self.chats.iter().find(|c| c.id == chat_id) else { return Task::none() };
         let Some(me) = chat.participants.iter().find(|p| p.key() == key) else { return Task::none() };
-        let mut request = conductor::build_request(chat, me, &user_name, &self.settings.user_bio, nudge);
+        let files = match (&chat.workspace, &chat.project.folder) {
+            (Workspace::Code, Some(folder)) => project::list_files(folder),
+            _ => Vec::new(),
+        };
+        let mut request = conductor::build_request(chat, me, &user_name, &self.settings.user_bio, cue, &files);
         let (provider, model_id) = (me.provider, me.model_id.clone());
         request.max_tokens = self.model(key).and_then(|m| m.max_output).map(|t| t.min(16000));
         let api_key = self.key_for(provider);
-        let Some(message_id) = self.placeholder(chat_id, key) else { return Task::none() };
+        let Some(message_id) = self.placeholder(chat_id, key, cue.stage()) else { return Task::none() };
+        if cue.stage().is_some()
+            && let Some(r) = self.reviews.get_mut(chat_id)
+        {
+            r.waiting.insert(message_id.clone());
+        }
         let api_key = match api_key {
             Ok(k) => k,
             Err(e) => {
@@ -699,7 +924,7 @@ impl App {
     fn start_image(&mut self, chat_id: &str, key: &str, artist: (Provider, String), prompt: String) -> Task<Message> {
         let (provider, model) = artist;
         let api_key = self.key_for(provider);
-        let Some(message_id) = self.placeholder(chat_id, key) else { return Task::none() };
+        let Some(message_id) = self.placeholder(chat_id, key, None) else { return Task::none() };
         let api_key = match api_key {
             Ok(k) => k,
             Err(e) => {
@@ -739,6 +964,8 @@ impl App {
         {
             return self.drop_unavailable(message_id);
         }
+        let mut decisions = Vec::new();
+        let mut question = None;
         let Some((chat_id, message)) = self.find_message(message_id) else { return Task::none() };
         message.pending = false;
         let remove = match error {
@@ -748,13 +975,33 @@ impl App {
                 false
             }
             None if message.images.is_empty() => {
-                message.content = conductor::final_text(&message.content);
-                conductor::is_silence(&message.content)
+                let raw = std::mem::take(&mut message.content);
+                if message.stage == Some(Stage::Response) {
+                    let (_, found, q) = conductor::parse_response(&raw, data::now());
+                    decisions = found;
+                    question = q;
+                }
+                message.content = conductor::final_text(&raw);
+                if message.stage == Some(Stage::Critique)
+                    && let Some(note) = conductor::approval(&message.content)
+                {
+                    message.stage = Some(Stage::Approve);
+                    message.content = note;
+                    false
+                } else {
+                    conductor::is_silence(&message.content)
+                }
             }
             None => false,
         };
         let final_content = message.content.clone();
         self.running.remove(message_id);
+        if (!decisions.is_empty() || question.is_some())
+            && let Some(chat) = self.chat_mut(&chat_id)
+        {
+            chat.project.decisions.extend(decisions.into_iter().map(|d| Decision { source: message_id.to_string(), ..d }));
+            chat.project.question = question;
+        }
         if remove {
             if let Some(chat) = self.chat_mut(&chat_id) {
                 chat.messages.retain(|m| m.id != message_id);
@@ -763,6 +1010,16 @@ impl App {
         } else if self.current.as_deref() == Some(chat_id.as_str()) {
             self.rendered.remove(message_id);
             self.update_rendered(message_id, &final_content);
+        }
+
+        // The review loop moves on once every reply of its step is in.
+        if let Some(r) = self.reviews.get_mut(&chat_id)
+            && r.waiting.remove(message_id)
+        {
+            if r.waiting.is_empty() && !r.starting {
+                return self.advance(&chat_id);
+            }
+            return Task::none();
         }
 
         let next = self.next_turn();
@@ -831,6 +1088,7 @@ impl App {
     fn stop(&mut self) -> Task<Message> {
         let Some(chat_id) = self.current.clone() else { return Task::none() };
         self.queue.retain(|t| t.chat_id != chat_id);
+        self.reviews.remove(&chat_id);
         let ids: Vec<String> =
             self.running.iter().filter(|(_, (c, _))| *c == chat_id).map(|(id, _)| id.clone()).collect();
         for id in &ids {
@@ -858,6 +1116,12 @@ impl App {
     // ---------- Update ----------
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        let task = self.handle(message);
+        self.sync_files();
+        task
+    }
+
+    fn handle(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::OnboardingNext => match self.onboarding {
                 Some(OnboardingStep::Welcome) => {
@@ -1029,6 +1293,157 @@ impl App {
                     p.enabled = !p.enabled;
                 }
                 self.save_chat(&id);
+                Task::none()
+            }
+            Message::SetWorkspace(workspace) => {
+                let Some(id) = self.current.clone() else { return Task::none() };
+                let Some(c) = self.chat_mut(&id) else { return Task::none() };
+                c.workspace = workspace;
+                let needs_folder = workspace == Workspace::Code && c.project.folder.is_none();
+                self.save_chat(&id);
+                if needs_folder { self.handle(Message::PickFolder) } else { Task::none() }
+            }
+            Message::PickFolder => Task::perform(
+                async {
+                    rfd::AsyncFileDialog::new()
+                        .set_title("Choose a project folder")
+                        .pick_folder()
+                        .await
+                        .map(|f| f.path().to_path_buf())
+                },
+                Message::FolderPicked,
+            ),
+            Message::FolderPicked(folder) => {
+                let (Some(folder), Some(id)) = (folder, self.current.clone()) else { return Task::none() };
+                if let Some(c) = self.chat_mut(&id) {
+                    c.project.folder = Some(folder);
+                }
+                self.save_chat(&id);
+                Task::none()
+            }
+            Message::OpenFolder => {
+                if let Some(folder) = self.current_chat().and_then(|c| c.project.folder.clone()) {
+                    let _ = open::that_detached(folder);
+                }
+                Task::none()
+            }
+            Message::CycleDriver => {
+                let Some(id) = self.current.clone() else { return Task::none() };
+                if self.is_busy(&id) {
+                    return Task::none();
+                }
+                let Some(c) = self.chat_mut(&id) else { return Task::none() };
+                let on: Vec<String> = c
+                    .participants
+                    .iter()
+                    .filter(|p| p.enabled && p.kind == ModelKind::Chat)
+                    .map(|p| p.key())
+                    .collect();
+                let current = c.driver().map(|d| d.key());
+                let i = current.and_then(|k| on.iter().position(|x| *x == k)).map_or(0, |i| (i + 1) % on.len().max(1));
+                c.project.driver = on.get(i).cloned();
+                self.save_chat(&id);
+                Task::none()
+            }
+            Message::Choose(i) => {
+                let Some(id) = self.current.clone() else { return Task::none() };
+                if self.is_busy(&id) {
+                    return Task::none();
+                }
+                let Some(c) = self.chat_mut(&id) else { return Task::none() };
+                let Some(q) = c.project.question.take() else { return Task::none() };
+                let Some((option, who)) = q.options.get(i).cloned() else { return Task::none() };
+                c.project.decisions.push(Decision {
+                    verdict: Verdict::Chosen,
+                    text: format!("{} → {option}", q.text.trim_end_matches('?')),
+                    by: who,
+                    why: String::new(),
+                    at: data::now(),
+                    source: String::new(),
+                });
+                c.messages.push(ChatMessage {
+                    id: data::new_id(),
+                    author: Author::User,
+                    content: format!("{} Let's go with: {option}.", q.text),
+                    images: Vec::new(),
+                    timestamp: data::now(),
+                    error: false,
+                    pending: false,
+                    stage: None,
+                });
+                self.save_chat(&id);
+                Task::batch([operation::snap_to_end(MESSAGES_SCROLL), self.begin_step(&id, Step::Settling)])
+            }
+            Message::AnotherRound => {
+                let Some(id) = self.current.clone() else { return Task::none() };
+                if self.is_busy(&id) {
+                    return Task::none();
+                }
+                if let Some(c) = self.chat_mut(&id) {
+                    c.project.question = None;
+                }
+                Task::batch([operation::snap_to_end(MESSAGES_SCROLL), self.begin_step(&id, Step::Critiquing)])
+            }
+            Message::CheckUpdates { manual } => {
+                if matches!(self.updater, Updater::Downloading(_)) {
+                    return Task::none();
+                }
+                self.updater = Updater::Checking;
+                Task::perform(update::check(), move |result| Message::UpdateChecked { manual, result })
+            }
+            Message::UpdateChecked { manual, result } => {
+                self.updater = match result {
+                    Ok(Some(release)) => Updater::Available(release),
+                    Ok(None) => Updater::UpToDate,
+                    Err(e) if manual => Updater::Failed(e),
+                    Err(_) => Updater::Idle,
+                };
+                Task::none()
+            }
+            Message::InstallUpdate => {
+                let Updater::Available(release) = self.updater.clone() else { return Task::none() };
+                if update::current_bundle().is_none() {
+                    return self.notify("Updates install into Consortium.app. This copy isn't running from an app bundle.");
+                }
+                self.updater = Updater::Downloading(release.version.clone());
+                Task::perform(update::download(release), Message::UpdateDownloaded)
+            }
+            Message::UpdateDownloaded(result) => {
+                let installed = result.and_then(|new_app| {
+                    let bundle = update::current_bundle().ok_or("Not running from Consortium.app")?;
+                    update::install_and_relaunch(&new_app, &bundle)
+                });
+                match installed {
+                    Ok(()) => {
+                        // Finish anything in flight is not possible; save what we have.
+                        for chat in &self.chats {
+                            self.store.save_chat(chat);
+                        }
+                        self.store.save_settings(&self.settings);
+                        iced::exit()
+                    }
+                    Err(e) => {
+                        self.updater = Updater::Failed(e);
+                        Task::none()
+                    }
+                }
+            }
+            Message::PanelTab(tab) => {
+                self.panel_tab = tab;
+                Task::none()
+            }
+            Message::RefreshFiles => {
+                self.refresh_files();
+                Task::none()
+            }
+            Message::OpenFile(rel) => {
+                if let Some(folder) = &self.files_for {
+                    self.preview = Some((rel.clone(), project::preview(folder, &rel)));
+                }
+                Task::none()
+            }
+            Message::CloseFile => {
+                self.preview = None;
                 Task::none()
             }
             Message::SetMode(mode) => {
@@ -1433,6 +1848,16 @@ fn one_per_brand(participants: &mut Vec<data::Participant>, models: &[ModelInfo]
         }
     }
     *participants = keep;
+}
+
+/// The first line of a plan, short enough for the decision log.
+fn summary(text: &str) -> String {
+    let line = text
+        .lines()
+        .map(|l| l.trim().trim_start_matches(['#', '*', '-', ' ']).trim_end_matches('*').trim())
+        .find(|l| l.len() > 3)
+        .unwrap_or("");
+    crate::views::truncate(line, 140)
 }
 
 /// The family's signature colour if it's free in this chat, else the next free one.
