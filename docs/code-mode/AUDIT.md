@@ -158,3 +158,17 @@ Method: the whole pipeline run live (`live_full_flow`) on an **existing** Python
 
 **Multi-model idea:** #71 differential check for "behaviour must not change": a reviewer writes an input generator; the app runs the old code (from git, in a scratch copy inside .consortium) and the new code on the same inputs and compares outputs. Mechanical proof of no change, from a model that didn't do the refactor.
 
+## Fourteenth audit (2026-12-11): a feature in an existing multi-module project
+
+**Task:** a small Python expense tracker (argparse subcommands in spend/cli.py, a JSON store, a unittest test). Request: "Add 'spend export out.csv': a header row, amounts with two decimals, sorted by day; notes can contain commas and quotes."
+
+**Result:** 23 s. Sized small, so no plan review and no acceptance tests. The driver added `cmd_export` with the csv module (quoting right), registered the subcommand in the project's style, and added a test. By hand: sorted, two decimals, a note with commas and quotes escaped properly, an empty store gives a header-only file. Grok approved in 3 s with a bare `[APPROVE]` and ran nothing.
+
+**Flaw it shipped:** exporting to a folder that doesn't exist ends in a Python traceback, while the project's own `add` prints a message and exits 2. A careful reviewer comparing with the neighbouring command would have caught it.
+
+**Against Claude Code / Codex:** same speed, same core result; a single agent might well miss the error path too. But the reviewer added nothing here, which is the multi-model edge wasted: small changes skip every check the app has, and a bare approval is allowed for them.
+
+**Gaps:**
+- #72: on a change sized small, a reviewer can approve without running anything. Even small changes should get the check plus one edge case run by the reviewer (one short push, like the planned builds).
+- #73: new code isn't held to the project's own conventions (error handling, messages, exit codes). The review prompt should ask: does the new code handle errors and edge cases the way its neighbours do?
+

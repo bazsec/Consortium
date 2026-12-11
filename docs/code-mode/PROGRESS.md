@@ -6,6 +6,10 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — fourteenth audit (feature in an existing project)
+- CSV export added to a Python CLI in 23 s, correct for sorting, decimals and quoting; but an unwritable path gives a traceback unlike the project's other command, and Grok approved a small change in 3 s without running anything. → #72 (small changes get the check-first push), #73 (hold new code to the neighbours' conventions).
+- Next: #72.
+
 ### 2026-12-11 — #71 old-versus-new comparison for refactors
 - For a request that must keep behaviour (refactor, "behaviour must not change", pull … into, deduplicate …) in a git project, the code reviewer is asked for a `COMPARE:` script that calls the changed code on many inputs, odd ones included. The app turns it into one command: unpack the last commit into the command's scratch folder (`git archive HEAD`), run the script there and in the project, diff the outputs, and print SAME or the differing lines. It runs with the review's PROOFs, under the same permission rules and sandbox, and the reviewer sees the result before its final verdict.
 - Live, the thirteenth audit's refactor with a planted behaviour change (newsletter switched to String(email)): Grok caught it (reading the old files with git show and running its own check), blocked, and the fix restored it with a test. Second run (only two files refactored, behaviour kept): Grok wrote a COMPARE over 23 inputs including null, undefined, 1, {} and [] → SAME; plus a PROOF that newsletter.js wasn't refactored yet, red then green.
