@@ -5,6 +5,12 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — #54 Run native games
+- ▶ Run already ran `cargo run` for Rust, but Godot used `godot --path .`, and there's no such command here, so Godot games never ran. It now uses the Godot app found in /Applications, and handles a project.godot one folder down (run and check both).
+- Live: "2D platformer, two levels with goal flags, main menu, pause". The team chose Godot; the critique raised points; build 139 s; Grok blocked the first code review and the fix added tests; 220 s in all. The driver wrote its own headless flow test (tests/flow.gd). By hand: the error check is clean, its test prints "PASS: menu, pause/resume, respawn, both flags and completion", and running the game (frames captured with `--write-movie`) shows a tidy "Relay Ridge" main menu.
+- Tested: new unit test for top-level and nested Godot projects; 46 pass; app launches.
+- Next: #55 screenshots of native games for vision reviewers.
+
 ### 2026-12-11 — Brett's four points, and #51
 **From Brett:** code ends up in the chat box; games keep coming out as web pages; DeepSeek says the folder is empty when it isn't; the chat jumps to the bottom while he reads.
 - **Code in the chat:** the parser only took exact `FILE:`/`EDIT:` headers, so code under `**src/main.rs**`, `### game.gd`, `` `main.rs`: `` or ```` ```rust src/main.rs ```` stayed in the chat as text and wasn't saved. Builds and fixes now accept those too (reviews and plans stay strict, so a quoted snippet is never saved). Couldn't see Brett's chat (it isn't saved on disk), so this is the likeliest cause, not a confirmed one.
