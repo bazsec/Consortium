@@ -146,3 +146,15 @@ Method: the whole pipeline run live (`live_full_flow`) on an **existing** Python
 - #68 (multi-model): blind diagnosis. For a "this is broken, fix it" request, a reviewer states the cause independently, before seeing the driver's plan. Agreement raises confidence; a different cause is raised before any code changes.
 - #69: a bug fix comes with a regression test for each bug, even when sized small; the reviewer checks it fails on the old code (reusing the PROOF run).
 
+## Thirteenth audit (2026-12-11): a refactor across three files
+
+**Task:** a small Node project (ES modules, `node --test`) with the same email regex copied into signup.js, invite.js and newsletter.js. Request: "Pull it into one shared module and use it in all three. Behaviour must not change." Planted trap: newsletter.js calls `email.trim()` directly while the other two use `String(email)`, so non-strings behave differently.
+
+**Result:** 128 s. The plan caught the trap on its own: "Keep normalization in each caller … `subscribe` calls `email.trim()` directly. That distinction matters," and kept it. Grok's acceptance tests (the new step) pinned it with an object whose `toString` and `trim` disagree, plus direct tests of the new `isValidEmail`. The refactor is minimal (src/email.js plus three one-line swaps); 5 tests pass; `subscribe(42)` still throws as before. Grok's review ran the tests, two edge scripts and a search for any copy of the regex left behind, then approved with a ✓ per plan promise.
+
+**Against Claude Code / Codex:** the result is as good as a careful single agent's and the trap was handled better than a quick one would. About 3× slower (128 s vs roughly 40 s): the acceptance-test step (16 s) and a long review (77 s).
+
+**Odd:** the review's rounds produced 33,804 characters in all, though its final answer was short. A replay didn't reproduce it (that replay was treated as a small change). The harness can now print each round's size and ending (`ROUNDS=1`) to catch it next time. → #70.
+
+**Multi-model idea:** #71 differential check for "behaviour must not change": a reviewer writes an input generator; the app runs the old code (from git, in a scratch copy inside .consortium) and the new code on the same inputs and compares outputs. Mechanical proof of no change, from a model that didn't do the refactor.
+

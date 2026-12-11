@@ -1996,6 +1996,9 @@ mod live_build {
                 }
                 chars_out += text.len();
                 model_secs += asked_at.elapsed().as_secs_f64();
+                if std::env::var("ROUNDS").is_ok() {
+                    println!("   --- {:?} round {} by {}: {} chars, ends with: {:?}", cue, _round + 1, me.name, text.len(), text.chars().rev().take(160).collect::<String>().chars().rev().collect::<String>());
+                }
                 let raw = final_text(&text);
                 let (prose, blocks, cut) = if cue.writes_files() { crate::project::parse_files_writing(&raw) } else { crate::project::parse_files(&raw) };
                 if !cut.is_empty() { println!("!! cut off while writing {cut:?}"); }

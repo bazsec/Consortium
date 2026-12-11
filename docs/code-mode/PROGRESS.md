@@ -6,6 +6,10 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — thirteenth audit (refactor across three files)
+- The plan caught a planted behaviour difference and kept it; Grok's acceptance tests pinned it; minimal refactor, tests pass, behaviour unchanged. 128 s (about 3× a single agent). An unexplained 34k characters across review rounds → #70 (harness now logs per round). Idea: a differential old-vs-new check for refactors → #71.
+- Next: #56 Rust game windows captured for vision reviewers.
+
 ### 2026-12-11 — #69 bug fixes come with regression tests
 - For a bug report, the build prompt asks for a regression test per cause, in the project's style, that fails on the old code, and a line saying which test covers which cause; the code review is told a missing or toothless one is a problem.
 - Live, paging project: 2 regression tests added next to the two one-line fixes (5 → 7 tests). Checked by hand: on the old paging.py the suite fails 5 (the 3 originals plus both new ones); with the fix, all pass. 29 s in all, diagnosis included.
