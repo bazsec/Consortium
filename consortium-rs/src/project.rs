@@ -463,6 +463,31 @@ pub enum Lookup {
 const MAX_LOOKUPS: usize = 6;
 
 /// READ: / SEARCH: / LIST: lines outside code blocks.
+/// A reply's text without its lookup lines (READ:, SEARCH:, LIST:, RUN:
+/// outside code fences), for showing what it said before looking.
+pub fn strip_lookups(text: &str) -> String {
+    let mut kept = Vec::new();
+    let mut fence = 0usize;
+    for line in text.lines() {
+        let t = line.trim();
+        if t.starts_with("```") {
+            let n = t.chars().take_while(|c| *c == '`').count();
+            if fence == 0 {
+                fence = n;
+            } else if n >= fence && t.chars().all(|c| c == '`') {
+                fence = 0;
+            }
+            kept.push(line);
+            continue;
+        }
+        if fence == 0 && !parse_lookups(line).is_empty() {
+            continue;
+        }
+        kept.push(line);
+    }
+    kept.join("\n").trim().to_string()
+}
+
 pub fn parse_lookups(raw: &str) -> Vec<Lookup> {
     let mut out = Vec::new();
     let mut fence = 0usize;
@@ -833,6 +858,13 @@ mod tests {
         assert!(!is_allowed(&[], "cat /etc/hosts"));
         assert!(!is_allowed(&[], "ls ../.."));
         assert!(!is_allowed(&[], "grep -r key $HOME"));
+    }
+
+    #[test]
+    fn strips_lookups() {
+        let text = "I'll check the tests first.\n\nREAD: src/lib.rs\n- RUN: `cargo test`\n\n```\nREAD: kept in code\n```";
+        assert_eq!(strip_lookups(text), "I'll check the tests first.\n\n\n```\nREAD: kept in code\n```");
+        assert_eq!(strip_lookups("SEARCH: foo"), "");
     }
 
     #[tokio::test]

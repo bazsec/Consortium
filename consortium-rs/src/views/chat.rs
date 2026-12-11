@@ -477,6 +477,9 @@ fn message_view<'a>(app: &'a App, chat: &'a Chat, m: &'a ChatMessage, p: Pal) ->
             };
 
             let mut body = column![meta].spacing(6).width(Length::Fill);
+            if !m.earlier.is_empty() {
+                body = body.push(earlier_rounds(m, app.expanded.contains(&m.id), p));
+            }
             if !m.looked.is_empty() {
                 body = body.push(
                     row![
@@ -952,4 +955,28 @@ fn block_card<'a>(blocked: &'a [(String, String)], busy: bool, p: Pal) -> Elemen
         ..Default::default()
     })
     .into()
+}
+
+/// What a reply said before it looked things up and carried on, in a muted
+/// column above its latest text. Long ones are folded.
+fn earlier_rounds<'a>(m: &'a ChatMessage, open: bool, p: Pal) -> Element<'a, Message> {
+    const FOLD: usize = 280;
+    let long = m.earlier.iter().map(|t| t.chars().count()).sum::<usize>() > FOLD;
+    let rounds = column(m.earlier.iter().map(|t| {
+        let shown = if long && !open { truncate(t, FOLD / m.earlier.len().max(1)) } else { t.clone() };
+        text(shown).size(13.5).color(p.muted).into()
+    }))
+    .spacing(8);
+    let mut col = column![rounds].spacing(4);
+    if long {
+        col = col.push(
+            button(text(if open { "Show less" } else { "Show more" }).size(12).color(p.faint))
+                .padding([2, 0])
+                .style(style::ghost(p))
+                .on_press(Message::ToggleEarlier(m.id.clone())),
+        );
+    }
+    container(col)
+        .padding(iced::Padding { left: 12.0, ..Default::default() })
+        .into()
 }

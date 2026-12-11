@@ -595,6 +595,10 @@ pub struct ChatMessage {
     /// In Code mode: what this reply looked up first ("Read src/main.rs").
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub looked: Vec<String>,
+    /// In Code mode: what this reply said in earlier rounds, before it
+    /// looked things up and carried on. Shown only; not sent to models.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub earlier: Vec<String>,
     /// In Code mode: how to undo this reply's file changes, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changes: Vec<Change>,

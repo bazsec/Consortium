@@ -27,3 +27,7 @@ Undo on a reply restores files to how they were before that reply, undoing later
 Read-only and syntax-check commands (ls, cat, grep, find without -exec/-delete, node --check, py_compile, git status/diff/log/show) run without asking, but only with arguments inside the project (no absolute paths, `~`, `..` or `$`) and never compound.
 - Why: asking before every `ls` makes the models hesitant and the human click-tired; Claude Code allows read-only commands by default.
 - Rejected: auto-allowing tests and builds. They run project code (build scripts, test bodies), so they still need one "Always allow".
+
+## Gemini stays off (2026-12-11)
+Brett's Gemini API key is on Google's free tier ("limit: 0" for the newest models), and AI Pro doesn't cover API use. Brett chose to leave Gemini switched off rather than add billing or a fallback. Code mode tests use ChatGPT, Grok and the others.
+

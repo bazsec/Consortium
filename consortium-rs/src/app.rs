@@ -270,6 +270,8 @@ pub struct App {
     titling: Vec<String>,
     reviews: HashMap<String, Review>, // chat id -> review loop
     lookups: HashMap<String, Lookups>, // message id -> lookups so far
+    /// Replies whose earlier rounds are shown in full.
+    pub expanded: std::collections::HashSet<String>,
     /// When each pending reply started, and what it's doing now.
     pub activity: HashMap<String, (std::time::Instant, Activity)>,
     /// Fix rounds so far in a chat's current build step.
@@ -349,6 +351,8 @@ pub enum Message {
     AllowRun(Allow),
     /// Roll back this reply's file changes and every later reply's.
     Undo(String),
+    /// Show or fold a reply's earlier rounds.
+    ToggleEarlier(String),
     /// The human's answer when reviewers still block the code.
     ResolveBlock(BlockChoice),
     /// Forget an "always allow" rule.
@@ -431,6 +435,7 @@ impl App {
             lookups: HashMap::new(),
             fix_rounds: HashMap::new(),
             activity: HashMap::new(),
+            expanded: std::collections::HashSet::new(),
             permission: HashMap::new(),
             commands: HashMap::new(),
             terminal: HashMap::new(),
@@ -845,6 +850,7 @@ impl App {
             stage: None,
             files: Vec::new(),
             looked: Vec::new(),
+            earlier: Vec::new(),
             changes: Vec::new(),
             undone: false,
         });
@@ -1129,6 +1135,7 @@ impl App {
             stage,
             files: Vec::new(),
             looked: Vec::new(),
+            earlier: Vec::new(),
             changes: Vec::new(),
             undone: false,
         });
@@ -1561,6 +1568,11 @@ impl App {
         });
         let Some(chat) = self.chat_mut(chat_id) else { return Task::none() };
         let Some(message) = chat.messages.iter_mut().find(|m| m.id == message_id) else { return Task::none() };
+        let (prose, _, _) = project::parse_files(&conductor::final_text(&message.content));
+        let said = project::strip_lookups(&prose);
+        if !said.is_empty() {
+            message.earlier.push(said);
+        }
         message.content.clear();
         message.looked.extend(labels);
         self.rendered.remove(message_id);
@@ -2027,6 +2039,7 @@ impl App {
                     stage: None,
                     files: Vec::new(),
             looked: Vec::new(),
+            earlier: Vec::new(),
             changes: Vec::new(),
             undone: false,
                 });
@@ -2042,6 +2055,12 @@ impl App {
                     c.project.question = None;
                 }
                 Task::batch([operation::snap_to_end(MESSAGES_SCROLL), self.begin_step(&id, Step::Critiquing)])
+            }
+            Message::ToggleEarlier(id) => {
+                if !self.expanded.remove(&id) {
+                    self.expanded.insert(id);
+                }
+                Task::none()
             }
             Message::ResolveBlock(choice) => {
                 let Some(id) = self.current.clone() else { return Task::none() };
@@ -2136,6 +2155,7 @@ impl App {
                     stage: None,
                     files: Vec::new(),
                     looked: Vec::new(),
+                    earlier: Vec::new(),
                     changes: Vec::new(),
                     undone: false,
                 });

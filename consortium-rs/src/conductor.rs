@@ -656,7 +656,7 @@ mod live_review {
             error: false,
             pending: false,
             stage: Some(stage),
-            files: vec![], looked: vec![], changes: vec![], undone: false,
+            files: vec![], looked: vec![], earlier: vec![], changes: vec![], undone: false,
         });
     }
 
@@ -672,7 +672,7 @@ mod live_review {
         chat.messages.push(ChatMessage {
             id: "u".into(), author: Author::User,
             content: "Let's build a small space shooter that runs in the browser: one HTML file, keyboard controls, waves of enemies and a score.".into(),
-            images: vec![], timestamp: 0, error: false, pending: false, stage: None, files: vec![], looked: vec![], changes: vec![], undone: false,
+            images: vec![], timestamp: 0, error: false, pending: false, stage: None, files: vec![], looked: vec![], earlier: vec![], changes: vec![], undone: false,
         });
         let ask = |chat: &Chat, me: &Participant, cue: Cue| {
             let mut req = build_request(chat, me, "Brett", "", cue, &[], "");
@@ -741,7 +741,7 @@ mod live_build {
         chat.project.folder = Some(root.clone());
         let msg = |author: Author, stage, content: &str| ChatMessage {
             id: crate::data::new_id(), author, content: content.into(), images: vec![], timestamp: 0,
-            error: false, pending: false, stage, files: vec![], looked: vec![], changes: vec![], undone: false,
+            error: false, pending: false, stage, files: vec![], looked: vec![], earlier: vec![], changes: vec![], undone: false,
         };
         let as_model = |p: &Participant| Author::Model { provider: p.provider, model_id: p.model_id.clone(), name: p.name.clone(), color: 0 };
         chat.messages.push(msg(Author::User, None, "Build a tiny browser game: a single index.html with a canvas where you dodge falling blocks with the arrow keys, with a score and game over screen."));
@@ -806,7 +806,7 @@ mod live_build {
         chat.project.folder = Some(root.clone());
         chat.messages.push(ChatMessage {
             id: "u".into(), author: Author::User, content: "Small change: add pausing with the P key (show PAUSED in the middle). Use edits, don't rewrite the file.".into(),
-            images: vec![], timestamp: 0, error: false, pending: false, stage: None, files: vec![], looked: vec![], changes: vec![], undone: false,
+            images: vec![], timestamp: 0, error: false, pending: false, stage: None, files: vec![], looked: vec![], earlier: vec![], changes: vec![], undone: false,
         });
         let files = crate::project::list_files(&root);
         let code = crate::project::snapshot(&root);
@@ -848,7 +848,7 @@ mod live_build {
         chat.project.folder = Some(root.clone());
         chat.messages.push(ChatMessage {
             id: "u".into(), author: Author::User, content: "Plan how to add a best score saved between sessions. Look at the actual code first so the plan names the real functions and variables.".into(),
-            images: vec![], timestamp: 0, error: false, pending: false, stage: None, files: vec![], looked: vec![], changes: vec![], undone: false,
+            images: vec![], timestamp: 0, error: false, pending: false, stage: None, files: vec![], looked: vec![], earlier: vec![], changes: vec![], undone: false,
         });
         let files = crate::project::list_files(&root);
         let base = build_request(&chat, &driver, "Brett", "", Cue::Plan, &files, "");
@@ -900,7 +900,7 @@ mod live_build {
         chat.project.folder = Some(root.clone());
         chat.messages.push(ChatMessage {
             id: "u".into(), author: Author::User, content: std::env::var("MSG").unwrap_or_else(|_| "The tests are failing. Run them, find the bug and fix it.".into()),
-            images: vec![], timestamp: 0, error: false, pending: false, stage: None, files: vec![], looked: vec![], changes: vec![], undone: false,
+            images: vec![], timestamp: 0, error: false, pending: false, stage: None, files: vec![], looked: vec![], earlier: vec![], changes: vec![], undone: false,
         });
         let files = crate::project::list_files(&root);
         let base = build_request(&chat, &driver, "Brett", "", Cue::Build, &files, &crate::project::snapshot(&root));
@@ -971,7 +971,7 @@ mod live_build {
         let as_model = |p: &Participant| Author::Model { provider: p.provider, model_id: p.model_id.clone(), name: p.name.clone(), color: 0 };
         let msg = |author, stage, content: String, files: Vec<String>| ChatMessage {
             id: crate::data::new_id(), author, content, images: vec![], timestamp: 0, error: false, pending: false,
-            stage, files, looked: vec![], changes: vec![], undone: false,
+            stage, files, looked: vec![], earlier: vec![], changes: vec![], undone: false,
         };
         chat.messages.push(msg(Author::User, None, std::env::var("MSG").unwrap_or_else(|_| "Build a small snake game for the browser: index.html, the game logic in snake.js as pure functions (no DOM) so it can be tested, and snake.test.js using node:test. Arrow keys, growing snake, food, score, game over and restart.".into()), vec![]));
         let mut chars_out = 0usize;
@@ -1086,7 +1086,7 @@ mod live_build {
         let as_model = |p: &Participant| Author::Model { provider: p.provider, model_id: p.model_id.clone(), name: p.name.clone(), color: 0 };
         let msg = |author, stage, content: &str, files: Vec<String>| ChatMessage {
             id: crate::data::new_id(), author, content: content.into(), images: vec![], timestamp: 0, error: false, pending: false,
-            stage, files, looked: vec![], changes: vec![], undone: false,
+            stage, files, looked: vec![], earlier: vec![], changes: vec![], undone: false,
         };
         chat.messages.push(msg(Author::User, None, "A canvas game where a dot moves right each frame.", vec![]));
         chat.messages.push(msg(as_model(&driver), Some(Stage::Plan), "index.html with a canvas loads logic.js; step() moves the dot right each frame.", vec![]));

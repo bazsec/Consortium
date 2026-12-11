@@ -1,7 +1,7 @@
 # Progress
 
 ## Waiting on Brett
-- Gemini: when the free tier runs out, fall back to Hydrogen with a friendly message, or will Brett add billing?
+- Nothing right now.
 
 ## Log (newest first)
 
