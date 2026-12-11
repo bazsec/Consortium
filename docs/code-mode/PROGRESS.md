@@ -5,6 +5,11 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — Audit (fourth)
+- Live run on a multi-file JS shop (discount codes): correct by hand, tests pass, review caught two real bugs pre-code. See AUDIT.md.
+- Added #38 (visual check by a vision reviewer), #39 (reviewer roles), #40 (steer mid-step).
+- Next: #38, the visual check: it's the biggest gap for web projects and something only a multi-model team can do well.
+
 ### 2026-12-11 — #35 scoreboard and suggested driver
 - The Decisions tab now opens with a **Team** section once anything has been built: per model, builds approved first time, blocks received, times it needed help, times it took over, catches made in review, and ideas taken, plus a 0–100 rating for builders. Worked out from the chat itself (undone and failed replies don't count), so it's always current.
 - When another model has a clearly better record (at least 2 build steps each and a 25-point lead), it suggests "Let X drive" with a button.

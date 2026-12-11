@@ -1,6 +1,16 @@
 # Audit: Code mode vs Codex and Claude Code
 
-Last audit: 2026-12-11 (third), after #8, #26, #27, #29, #30, #31.
+Last audit: 2026-12-11 (fourth), after #32–#35.
+
+## Fourth audit (2026-12-11)
+Live run: discount codes for a small multi-file JavaScript shop (cart.js logic, app.js UI, index.html, node:test tests). ChatGPT drove, Grok reviewed.
+- Sized **large** (right: 4 files and design choices), so it got a plan review. Grok caught two real bugs before any code: the totals wouldn't add up with a hidden shipping charge, and putting the code box in a form would make the bare "Add" buttons submit it. Both were adopted.
+- Build ~2 min in one reply, ran `node --test` itself; Grok approved. 168 s total. By hand: SAVE10 → 44.60, FREESHIP → 44, unknown code → error, 5/5 tests pass.
+- **Gap:** nobody looked at the page. Claude Code and Codex can use a browser or screenshots; here the UI is only checked by reading code (#38).
+- **Gap:** both reviewers would look for the same things if there were two (#39).
+- **Gap:** no way to add a note mid-step (#40).
+
+## Earlier: third audit
 
 Method: the whole pipeline run live (`live_full_flow`) on an **existing** Python project: a to-do CLI with an off-by-one bug, plus a feature request (due dates with overdue marks). ChatGPT drove, Grok reviewed. I then used the result by hand. The app window still can't be checked over Remote Control.
 
