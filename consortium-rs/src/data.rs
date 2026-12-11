@@ -709,6 +709,64 @@ pub struct Decision {
     pub source: String,
 }
 
+/// What a reviewer concentrates on, so several reviewers don't overlap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ReviewRole {
+    /// Everything: the only reviewer, or the human's choice.
+    #[default]
+    AllRound,
+    Correctness,
+    Experience,
+    Tests,
+    Security,
+}
+
+impl ReviewRole {
+    pub const ALL: [ReviewRole; 5] =
+        [ReviewRole::AllRound, ReviewRole::Correctness, ReviewRole::Experience, ReviewRole::Tests, ReviewRole::Security];
+    /// The order roles are handed out when there are several reviewers.
+    const ROTATION: [ReviewRole; 4] =
+        [ReviewRole::Correctness, ReviewRole::Experience, ReviewRole::Tests, ReviewRole::Security];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ReviewRole::AllRound => "All-round",
+            ReviewRole::Correctness => "Correctness",
+            ReviewRole::Experience => "Experience",
+            ReviewRole::Tests => "Tests",
+            ReviewRole::Security => "Security",
+        }
+    }
+
+    /// What a reviewer in this role looks for, for its prompt.
+    pub fn focus(self) -> &'static str {
+        match self {
+            ReviewRole::AllRound => "everything",
+            ReviewRole::Correctness => {
+                "correctness: does it run, is the logic right, are edge cases and errors handled, does it match the plan"
+            }
+            ReviewRole::Experience => {
+                "the experience: what the person using it sees and does, whether it's clear, looks right, and does \
+                 what they asked, including on first use and when something goes wrong"
+            }
+            ReviewRole::Tests => {
+                "tests: are the important paths and edge cases tested, would the tests catch a real bug, and do \
+                 they actually run"
+            }
+            ReviewRole::Security => {
+                "security and data: unsafe input, injection, secrets in code, permissions, and anything that could \
+                 lose or corrupt the user's data"
+            }
+        }
+    }
+}
+
+impl std::fmt::Display for ReviewRole {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.label())
+    }
+}
+
 /// Where a reviewer's idea stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum IdeaStatus {
@@ -772,6 +830,9 @@ pub struct Project {
     /// Commands the human chose to "always allow" ("cargo test").
     #[serde(default)]
     pub allowed: Vec<String>,
+    /// Roles the human gave reviewers (participant key → role); others get one by default.
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
+    pub roles: std::collections::HashMap<String, ReviewRole>,
     /// The driver sized the current request as small: no plan review, a brief code review.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub quick: bool,
@@ -814,6 +875,27 @@ impl Chat {
             .as_ref()
             .and_then(|k| self.participants.iter().filter(on).find(|p| &p.key() == k))
             .or_else(|| self.participants.iter().find(on))
+    }
+
+    /// A reviewer's role: the human's choice, else all-round when it's the only
+    /// reviewer, else handed out in turn.
+    pub fn role_of(&self, key: &str) -> ReviewRole {
+        if let Some(role) = self.project.roles.get(key) {
+            return *role;
+        }
+        let reviewers = self.reviewers();
+        if reviewers.len() < 2 {
+            return ReviewRole::AllRound;
+        }
+        // Roles the human already handed out are skipped in the rotation.
+        let taken: Vec<ReviewRole> = reviewers.iter().filter_map(|p| self.project.roles.get(&p.key()).copied()).collect();
+        let mut free = ReviewRole::ROTATION.iter().copied().filter(|r| !taken.contains(r)).cycle();
+        reviewers
+            .iter()
+            .filter(|p| !self.project.roles.contains_key(&p.key()))
+            .map(|p| (p.key(), free.next().unwrap_or(ReviewRole::AllRound)))
+            .find(|(k, _)| k == key)
+            .map_or(ReviewRole::AllRound, |(_, role)| role)
     }
 
     pub fn reviewers(&self) -> Vec<&Participant> {

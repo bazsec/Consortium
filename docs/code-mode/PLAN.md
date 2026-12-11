@@ -1,17 +1,17 @@
-# Plan: #39 Reviewer roles
+# Plan: #40 Steer while a step runs
 
 ## Goal
-With two or more reviewers, each covers a different angle instead of all looking for the same things.
+Brett can send a message while the models work; it isn't lost and doesn't wreck the step. The model working sees it at its next chance.
 
 ## Approach
-- Roles: Correctness (does it run, logic, edge cases), Experience (what the user sees and does; gets the screenshot first), Tests (are the important paths tested, do the tests test anything), Security & data (unsafe input, secrets, data loss).
-- Assigned automatically in order to the reviewers (1 reviewer: all-round, as now). The human can change a reviewer's role in the panel.
-- Each reviewer's plan and code review prompt names its role and says others cover the rest.
+- While a chat is busy, the composer stays usable; sending adds the message to the chat as "Queued" instead of starting a new turn.
+- At the next lookup round of the reply in progress (or the next step's turn), queued notes are added to what the model sees: "(Brett, while you were working: …)". Then they're marked delivered.
+- If nothing is running a round when the step ends, the note is treated as a normal new message (starts a new turn).
 
 ## Files
-- `consortium-rs/src/data.rs` — `Project.roles: map of participant key → Role`.
-- `consortium-rs/src/conductor.rs` — role text in review prompts.
-- `consortium-rs/src/views/project.rs` — role picker in the Team section.
+- `consortium-rs/src/app.rs` — queue, delivery in `carry_on` and `start_turn`.
+- `consortium-rs/src/views/chat.rs` — composer enabled while busy, "Queued" badge.
 
 ## Tests
-- Unit: default assignment; prompt contains the role.
+- Unit: the delivery text.
+- Live: a note sent mid-build changes what the driver does.

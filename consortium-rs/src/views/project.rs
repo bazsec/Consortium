@@ -337,7 +337,9 @@ fn decisions<'a>(chat: &'a Chat, p: Pal) -> Element<'a, Message> {
 /// How each model has done in this project, and who the record says should drive.
 fn team<'a>(chat: &'a Chat, p: Pal) -> Option<Element<'a, Message>> {
     let scores = crate::score::scores(chat);
-    if scores.iter().all(|s| s.builds == 0) {
+    let reviewers = chat.reviewers();
+    let built = scores.iter().any(|s| s.builds > 0);
+    if !built && reviewers.len() < 2 {
         return None;
     }
     let driver = chat.driver().map(|d| d.name.clone()).unwrap_or_default();
@@ -371,7 +373,31 @@ fn team<'a>(chat: &'a Chat, p: Pal) -> Option<Element<'a, Message>> {
         column![name, text(facts.join(" · ")).size(11.5).color(p.faint)].spacing(2).into()
     }))
     .spacing(8);
-    let mut col = column![text("Team").size(12).font(SEMIBOLD).color(p.muted), rows].spacing(8);
+    let mut col = column![text("Team").size(12).font(SEMIBOLD).color(p.muted)].spacing(8);
+    if built {
+        col = col.push(rows);
+    }
+    // Each reviewer's focus, when there are several.
+    if reviewers.len() >= 2 {
+        let roles = column(reviewers.iter().map(|r| {
+            let key = r.key();
+            row![
+                text(r.name.clone()).size(12).color(p.text).width(Length::Fill),
+                iced::widget::pick_list(crate::data::ReviewRole::ALL, Some(chat.role_of(&key)), move |role| {
+                    Message::SetRole(key.clone(), role)
+                })
+                .text_size(11.5)
+                .padding([3, 8])
+                .style(style::dropdown(p))
+                .menu_style(style::dropdown_menu(p)),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .into()
+        }))
+        .spacing(4);
+        col = col.push(text("Review focus").size(11).color(p.faint)).push(roles);
+    }
     if let Some(better) = crate::score::suggested_driver(chat) {
         col = col.push(
             row![

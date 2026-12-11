@@ -325,8 +325,32 @@ pub fn idea_verdicts(text: &str) -> (String, Vec<(usize, IdeaStatus, String)>) {
     (kept.join("\n").trim().to_string(), out)
 }
 
-fn cue_note(chat: &Chat, cue: Cue, code: &str) -> Option<String> {
+/// A reviewer's focus, for plan and code reviews when there are several reviewers.
+fn role_note(chat: &Chat, me: &Participant, cue: Cue) -> String {
+    if !matches!(cue, Cue::Critique | Cue::ReviewCode) {
+        return String::new();
+    }
+    let role = chat.role_of(&me.key());
+    if role == crate::data::ReviewRole::AllRound {
+        return String::new();
+    }
+    let others: Vec<String> = chat
+        .reviewers()
+        .iter()
+        .filter(|p| p.key() != me.key())
+        .map(|p| format!("{} ({})", p.name, chat.role_of(&p.key()).label()))
+        .collect();
+    format!(
+        "\n\nYour focus as a reviewer is {}. {} cover the other angles, so go deep on yours rather than \
+         repeating them, but still raise anything serious you happen to notice.",
+        role.focus(),
+        others.join(", ")
+    )
+}
+
+fn cue_note(chat: &Chat, me: &Participant, cue: Cue, code: &str) -> Option<String> {
     let note = cue_text(chat, cue, code)?;
+    let note = format!("{note}{}", role_note(chat, me, cue));
     let notes = notes_note(chat, cue);
     let ideas = ideas_note(chat, cue);
     // Writing turns end on the instruction itself, not on the code or test output above it.
@@ -574,8 +598,8 @@ pub fn build_request(
         }
     }
 
-    let note = cue_note(chat, cue, code).or_else(|| {
-        turns.last().is_none_or(|t| t.role == Role::Assistant).then(|| cue_note(chat, Cue::Discuss, code)).flatten()
+    let note = cue_note(chat, me, cue, code).or_else(|| {
+        turns.last().is_none_or(|t| t.role == Role::Assistant).then(|| cue_note(chat, me, Cue::Discuss, code)).flatten()
     });
     if let Some(note) = note {
         match turns.last_mut() {
@@ -827,6 +851,30 @@ mod tests {
         let (_, d, q) = parse_response("**DECISIONS:**\n- **ADOPTED:** fewer files | Grok", 1);
         assert_eq!(d[0].text, "fewer files");
         assert!(q.is_none());
+    }
+
+    #[test]
+    fn reviewer_roles() {
+        use crate::data::{Effort, Provider, ReviewRole};
+        let part = |name: &str| Participant {
+            provider: Provider::OpenAI, effort: Effort::Low, model_id: name.into(), name: name.into(),
+            kind: ModelKind::Chat, vision: true, enabled: true, color: 0,
+        };
+        let mut chat = Chat::new(vec![part("Driver"), part("A")]);
+        chat.workspace = Workspace::Code;
+        // One reviewer covers everything, and its prompt says nothing about roles.
+        assert_eq!(chat.role_of(&part("A").key()), ReviewRole::AllRound);
+        assert_eq!(role_note(&chat, &part("A"), Cue::ReviewCode), "");
+        chat.participants.extend([part("B"), part("C")]);
+        let roles: Vec<ReviewRole> = ["A", "B", "C"].iter().map(|n| chat.role_of(&part(n).key())).collect();
+        assert_eq!(roles, vec![ReviewRole::Correctness, ReviewRole::Experience, ReviewRole::Tests]);
+        // The human gives A the Tests role; the rotation skips it for the others.
+        chat.project.roles.insert(part("A").key(), ReviewRole::Tests);
+        let roles: Vec<ReviewRole> = ["A", "B", "C"].iter().map(|n| chat.role_of(&part(n).key())).collect();
+        assert_eq!(roles, vec![ReviewRole::Tests, ReviewRole::Correctness, ReviewRole::Experience]);
+        let note = role_note(&chat, &part("B"), Cue::ReviewCode);
+        assert!(note.contains("correctness") && note.contains("A (Tests)") && note.contains("C (Experience)"), "{note}");
+        assert_eq!(role_note(&chat, &part("B"), Cue::Build), "");
     }
 
     #[test]
@@ -1557,5 +1605,46 @@ mod live_build {
             }
         }
         println!("===== REVIEW\n{}", final_text(&text));
+    }
+
+    /// cargo test live_roles -- --ignored --nocapture   (OUT=a web project)
+    #[tokio::test]
+    #[ignore]
+    async fn live_roles() {
+        let s = crate::data::Store::open().load_settings();
+        let part = |provider, id: &str, name: &str| Participant {
+            provider, effort: Effort::Low, model_id: id.into(), name: name.into(),
+            kind: ModelKind::Chat, vision: true, enabled: true, color: 0,
+        };
+        let driver = part(Provider::Anthropic, "claude-driver", "Claude");
+        let gpt = part(Provider::OpenAI, "gpt-6.2-astra", "ChatGPT");
+        let grok = part(Provider::Xai, "grok-4.7", "Grok");
+        let root = std::path::PathBuf::from(std::env::var("OUT").expect("OUT"));
+        let mut chat = Chat::new(vec![driver.clone(), gpt.clone(), grok.clone()]);
+        chat.workspace = Workspace::Code;
+        chat.project.folder = Some(root.clone());
+        let as_model = |p: &Participant| Author::Model { provider: p.provider, model_id: p.model_id.clone(), name: p.name.clone(), color: 0 };
+        let msg = |author, stage, content: &str| ChatMessage {
+            id: crate::data::new_id(), author, content: content.into(), images: vec![], timestamp: 0, error: false, pending: false,
+            stage, files: vec![], looked: vec![], earlier: vec![], shot: None, changes: vec![], undone: false,
+        };
+        chat.messages.push(msg(Author::User, None, "Add discount codes with a box and Apply button; show subtotal, shipping, discount and total."));
+        chat.messages.push(msg(as_model(&driver), Some(Stage::Build), "Added discount codes and a totals breakdown; node --test passes."));
+        for me in [&gpt, &grok] {
+            println!("===== {} as {}", me.name, chat.role_of(&me.key()).label());
+            let mut req = build_request(&chat, me, "Brett", "", Cue::ReviewCode, &crate::project::list_files(&root), &crate::project::snapshot(&root));
+            req.max_tokens = Some(6000);
+            use futures::StreamExt;
+            let mut text = String::new();
+            let mut stream = std::pin::pin!(crate::api::stream_chat(me.provider, s.key(me.provider).to_string(), me.model_id.clone(), req));
+            while let Some(ev) = stream.next().await {
+                match ev {
+                    crate::api::StreamEvent::Delta(d) => text.push_str(&d),
+                    crate::api::StreamEvent::Done => break,
+                    crate::api::StreamEvent::Failed(e) => panic!("{e}"),
+                }
+            }
+            println!("{}\n", final_text(&text));
+        }
     }
 }

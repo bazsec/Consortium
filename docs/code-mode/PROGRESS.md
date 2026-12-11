@@ -5,6 +5,14 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — #39 reviewer roles
+- With two or more reviewers, each gets a focus: Correctness, Experience, Tests, Security (handed out in that order; a lone reviewer stays All-round). Plan and code reviews tell each reviewer its focus and who covers the rest, so they go deep instead of repeating each other, while still raising anything serious.
+- The Team section in the Decisions tab has a "Review focus" picker per reviewer; roles the human sets are skipped in the rotation for the others.
+- Live: on the shop project, ChatGPT (Correctness) approved; Grok (Experience) found that a successful FREESHIP looks like a failed code (Discount $0.00, Shipping $0.00, no "free" label) and pitched a Clear button. Different angles, both useful.
+- Tested: unit test for assignment, overrides and the prompt note; 29 pass.
+- Not yet checked on screen.
+- Next: #40, steer while a step runs.
+
 ### 2026-12-11 — v009 released
 - Released **v009** (scoreboard, visual check). Universal binary, codesign OK, dmg VALID, version 9. Latest release.
 - Next: #39, reviewer roles.

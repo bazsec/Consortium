@@ -384,6 +384,8 @@ pub enum Message {
     Idea(usize, IdeaAction),
     /// A screenshot of the built page is ready (or couldn't be taken): review the code.
     Shot { chat_id: String, message_id: String, path: Option<std::path::PathBuf> },
+    /// Give a reviewer (participant key) a focus.
+    SetRole(String, data::ReviewRole),
     /// Make this model (by name) the driver.
     MakeDriver(String),
     /// Run the project the way it's meant to be run (open the page, start the app).
@@ -2342,6 +2344,13 @@ impl App {
                 }
                 self.save_chat(&chat_id);
                 self.begin_step(&chat_id, Step::CodeReviewing)
+            }
+            Message::SetRole(key, role) => {
+                let Some(id) = self.current.clone() else { return Task::none() };
+                let Some(c) = self.chat_mut(&id) else { return Task::none() };
+                c.project.roles.insert(key, role);
+                self.save_chat(&id);
+                Task::none()
             }
             Message::MakeDriver(name) => {
                 let Some(id) = self.current.clone() else { return Task::none() };
