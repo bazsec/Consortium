@@ -134,3 +134,15 @@ Method: the whole pipeline run live (`live_full_flow`) on an **existing** Python
 - #65: a reviewer's edge scripts that pass are thrown away. Offer them to the driver as regression tests to keep.
 - #66 (multi-model): for a from-scratch build, a reviewer writes acceptance tests from the agreed plan before the driver builds, without seeing the code; the build has to pass tests it didn't write.
 
+## Twelfth audit (2026-12-11): debugging failing tests
+
+**Task:** an existing Python project (paging helpers + 5 unittest tests, 3 failing from two planted bugs: a page offset one page too far, and a page-number window that doesn't shift back near the last page). Request: "The tests fail (python3 -m unittest). Find out why and fix it."
+
+**Result:** 23 s. The plan named both causes correctly before touching anything ("the current offset skips the first page"; "shift the window left when its right edge reaches last"), sized it small, and changed only paging.py: two one-line fixes. All 5 tests pass; my own edge checks (first/last/middle pages, fewer pages than the window, zero pages, a page past the end) are all right. Grok approved after running the suite verbosely (9 s).
+
+**Against Claude Code / Codex:** same speed and the same minimal fix; this is the bread-and-butter task and the team does it well. Where a single strong agent would still do better: it often adds a regression test for each bug it fixes; here nobody did. And the reviewer, on a change sized small, only re-ran the existing tests: no edge probing, no second view of the cause.
+
+**Gaps / ideas:**
+- #68 (multi-model): blind diagnosis. For a "this is broken, fix it" request, a reviewer states the cause independently, before seeing the driver's plan. Agreement raises confidence; a different cause is raised before any code changes.
+- #69: a bug fix comes with a regression test for each bug, even when sized small; the reviewer checks it fails on the old code (reusing the PROOF run).
+
