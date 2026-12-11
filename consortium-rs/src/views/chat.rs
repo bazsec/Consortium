@@ -34,6 +34,9 @@ pub fn view(app: &App, p: Pal) -> Element<'_, Message> {
         if let Some(offer) = app.commit_offers.get(&chat.id).filter(|_| code) {
             list = list.push(commit_card(offer, busy, p));
         }
+        if let Some(keep) = app.keep_offers.get(&chat.id).filter(|_| code) {
+            list = list.push(keep_card(keep, busy, p));
+        }
         if let Some(run) = app.permission.get(&chat.id).and_then(|q| q.front()) {
             list = list.push(permission_card(run, chat, p));
         }
@@ -1003,6 +1006,38 @@ fn permission_card<'a>(run: &'a crate::app::PendingRun, chat: &'a Chat, p: Pal) 
 
 /// Reviewers still block the code after the fix rounds: the human decides.
 /// After an approved build in a git project: commit the team's files.
+/// Offers to turn the checks a reviewer ran into the project's tests.
+fn keep_card<'a>(keep: &'a crate::app::KeepOffer, busy: bool, p: Pal) -> Element<'a, Message> {
+    let n = keep.checks.len();
+    let title = format!("Keep {}'s {} as tests", keep.reviewer, if n == 1 { "check".to_string() } else { format!("{n} checks") });
+    let first = keep.checks[0].lines().next().unwrap_or("");
+    container(
+        row![
+            style::icon(Icon::Check, 15.0, p.accent),
+            column![
+                text(title).size(13.5).font(SEMIBOLD).color(p.text),
+                text(format!("Edge cases {} tried during review, e.g. {}", keep.reviewer, truncate(first, 70))).size(12).color(p.faint),
+            ]
+            .spacing(2)
+            .width(Length::Fill),
+            button(text("Keep as tests").size(13).font(SEMIBOLD))
+                .padding([7, 14])
+                .style(style::primary(p))
+                .on_press_maybe((!busy).then_some(Message::KeepChecks)),
+            button(text("Not now").size(13)).padding([7, 12]).style(style::ghost(p)).on_press(Message::SkipKeep),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center),
+    )
+    .padding([12, 16])
+    .style(move |_| container::Style {
+        background: Some(p.surface.into()),
+        border: iced::Border { color: p.border, width: 1.0, radius: 14.0.into() },
+        ..Default::default()
+    })
+    .into()
+}
+
 fn commit_card<'a>(offer: &'a crate::app::CommitOffer, busy: bool, p: Pal) -> Element<'a, Message> {
     let files = if offer.paths.len() <= 4 {
         offer.paths.join(", ")

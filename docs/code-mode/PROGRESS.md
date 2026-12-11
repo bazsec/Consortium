@@ -6,6 +6,13 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — #65 keep the reviewer's checks as tests
+- After an approval, the scripts a reviewer ran that passed (real scripts: several steps, a pipe or a here-document; not the project's own check, not `ls`/`cat`/`git` and the like) are offered on a card: "Keep Grok's 3 checks as tests". One click sends the driver a request with the scripts, to write them as tests in the project's own style; it goes through the normal flow (sized small, so quick).
+- Run labels now say when a command failed ("Ran `x` (exit 1)"), so only passing checks are offered.
+- Live: the todo CLI from the eleventh audit, with Grok's three review scripts: the driver added two integration tests and skipped the one the existing tests already covered (3 → 5 tests, all pass); Grok approved after running them. 29 s.
+- Tested: picking keepable checks; the request text; 57 pass; app launches. The card isn't seen on screen yet.
+- Next: #66 a reviewer writes acceptance tests before the build.
+
 ### 2026-12-11 — #37 tokens and cost per step
 - Every streamed reply now reports its tokens in and out (OpenAI-style providers are asked for `stream_options.include_usage`; Anthropic's come from message_start/message_delta, cached input included). A reply's rounds (lookups) add up. Each step's line reads e.g. "Review · 22s · 14k tokens · $0.008". Cost shows only where the model list has prices (Together today); the others show tokens.
 - Live: OpenAI, xAI, Gemini and Together all returned usage and none rejected the new option. Anthropic has no key here, so only its unit test covers it.

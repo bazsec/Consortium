@@ -926,6 +926,34 @@ pub fn round_proofs(chat: &Chat) -> Vec<String> {
     out
 }
 
+/// Scripts a reviewer ran that passed and are worth keeping as tests: real scripts (several steps,
+/// a pipe, a here-document), not the project's own check or a plain look around. Read from the
+/// review's "Ran `cmd`" labels; a failed run carries " (exit N)" and is skipped.
+pub fn keepable_checks(looked: &[String], check: Option<&str>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for label in looked {
+        let Some(cmd) = label.strip_prefix("Ran `").and_then(|l| l.strip_suffix('`')) else { continue };
+        let cmd = cmd.trim();
+        let first = cmd.split_whitespace().next().unwrap_or("");
+        let script = cmd.contains('\n') || cmd.contains("&&") || cmd.contains('|') || cmd.contains(';') || cmd.contains("<<");
+        let browsing = ["ls", "cat", "git", "grep", "rg", "sed", "head", "tail", "find", "wc", "echo"].contains(&first);
+        if script && !browsing && Some(cmd) != check && !out.iter().any(|c| c == cmd) && out.len() < 5 {
+            out.push(cmd.to_string());
+        }
+    }
+    out
+}
+
+/// The request that turns a reviewer's checks into the project's tests.
+pub fn keep_request(reviewer: &str, checks: &[String]) -> String {
+    let blocks: Vec<String> = checks.iter().map(|c| format!("```sh\n{c}\n```")).collect();
+    format!(
+        "Turn these checks {reviewer} ran during the review into tests in this project's own test style, so \
+         they keep running with the project's check. Keep what each one tests; skip any that don't fit.\n\n{}",
+        blocks.join("\n\n")
+    )
+}
+
 /// What a reviewer hears after the app ran its PROOF scripts on the code as reviewed.
 pub const RED_NOTE: &str = "(App: the app ran your PROOF scripts on the code as it is now; results below. A PROOF \
 that passes now proves nothing: drop it, or rewrite it so it fails on this bug. Then give your whole review again \
@@ -1284,6 +1312,22 @@ mod tests {
             let labelled = label_unchecked(verdict);
             assert!(approval(&labelled).is_some() && labelled.contains("without running"), "{verdict}");
         }
+    }
+
+    #[test]
+    fn keepable_reviewer_checks() {
+        let looked = [
+            "Ran `cargo test`".to_string(),
+            "Ran `d=$TMPDIR/x && mkdir -p $d && ./target/debug/todo add 'a\"b'`".to_string(),
+            "Ran `python3 - <<'PY'\nprint(1)\nPY`".to_string(),
+            "Ran `./bad && echo no` (exit 1)".to_string(),
+            "Ran `ls src | head`".to_string(),
+            "Read src/main.rs".to_string(),
+        ];
+        let keep = keepable_checks(&looked, Some("cargo test"));
+        assert_eq!(keep.len(), 2, "{keep:?}");
+        assert!(keep[0].starts_with("d=$TMPDIR") && keep[1].starts_with("python3 -"));
+        assert!(keep_request("Grok", &keep).contains("```sh\npython3 -"));
     }
 
     #[test]

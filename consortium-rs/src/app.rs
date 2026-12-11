@@ -160,6 +160,13 @@ pub struct CommitOffer {
     pub message: String,
 }
 
+/// Checks a reviewer ran during an approved review, offered to the driver as tests to keep.
+#[derive(Debug, Clone)]
+pub struct KeepOffer {
+    pub reviewer: String,
+    pub checks: Vec<String>,
+}
+
 /// Commands a reply asked to run, waiting for the human's OK or running.
 #[derive(Debug, Clone)]
 pub struct PendingRun {
@@ -324,6 +331,8 @@ pub struct App {
     stopping: bool,
     /// Approved builds waiting to be committed (chat id).
     pub commit_offers: HashMap<String, CommitOffer>,
+    /// Per chat: a reviewer's passing checks, offered as tests after an approval.
+    pub keep_offers: HashMap<String, KeepOffer>,
     /// What each reply's PLAY scripts found (message id → script and report), for its reviewers.
     play_reports: HashMap<String, Vec<String>>,
     /// Replies whose PLAY scripts are running (message id → chat id).
@@ -437,6 +446,8 @@ pub enum Message {
     Commit,
     /// Leave the approved build uncommitted.
     SkipCommit,
+    KeepChecks,
+    SkipKeep,
     /// Take back a note queued for the team.
     DropNote(usize),
     /// Give a reviewer (participant key) a focus.
@@ -545,6 +556,7 @@ impl App {
             playing: HashMap::new(),
             play_reports: HashMap::new(),
             commit_offers: HashMap::new(),
+            keep_offers: HashMap::new(),
             stopping: false,
             permission: HashMap::new(),
             commands: HashMap::new(),
@@ -996,6 +1008,7 @@ impl App {
         self.composer = text_editor::Content::new();
         // A new message supersedes an open question or block (and an offer to commit).
         self.commit_offers.remove(&chat_id);
+        self.keep_offers.remove(&chat_id);
         let Some(chat) = self.chat_mut(&chat_id) else { return Task::none() };
         chat.project.question = None;
         chat.project.blocked.clear();
@@ -1294,6 +1307,20 @@ impl App {
                     // Approved: in a git project, offer to commit what the team wrote.
                     if let Some(offer) = commit_offer(chat) {
                         self.commit_offers.insert(chat_id.to_string(), offer);
+                    }
+                    // The checks a reviewer ran and passed: offered as tests to keep.
+                    let check = chat.project.folder.as_deref().and_then(project::detect_check);
+                    let keep = round.iter().find_map(|m| {
+                        let checks = conductor::keepable_checks(&m.looked, check.as_deref());
+                        match &m.author {
+                            Author::Model { name, .. } if !checks.is_empty() => {
+                                Some(KeepOffer { reviewer: name.clone(), checks })
+                            }
+                            _ => None,
+                        }
+                    });
+                    if let Some(keep) = keep {
+                        self.keep_offers.insert(chat_id.to_string(), keep);
                     }
                     self.end_review(chat_id)
                 }
@@ -2780,6 +2807,21 @@ impl App {
                 }
                 Task::none()
             }
+            Message::KeepChecks => {
+                let Some(id) = self.current.clone() else { return Task::none() };
+                let Some(offer) = self.keep_offers.remove(&id) else { return Task::none() };
+                if self.is_busy(&id) {
+                    return Task::none();
+                }
+                self.composer = text_editor::Content::with_text(&conductor::keep_request(&offer.reviewer, &offer.checks));
+                self.send()
+            }
+            Message::SkipKeep => {
+                if let Some(id) = self.current.clone() {
+                    self.keep_offers.remove(&id);
+                }
+                Task::none()
+            }
             Message::DropNote(i) => {
                 if let Some(id) = self.current.clone()
                     && let Some(notes) = self.notes.get_mut(&id)
@@ -3103,7 +3145,11 @@ impl App {
                     self.last_failed.insert(run.message_id.clone(), last.code != Some(0));
                 }
                 for (cmd, r) in &outcomes {
-                    run.labels.push(format!("Ran `{cmd}`"));
+                    run.labels.push(match r.code {
+                        Some(0) => format!("Ran `{cmd}`"),
+                        Some(c) => format!("Ran `{cmd}` (exit {c})"),
+                        None => format!("Ran `{cmd}` (didn't finish)"),
+                    });
                     run.results.push(project::run_report(cmd, r));
                 }
                 let PendingRun { chat_id, message_id, key, raw, labels, results, .. } = run;
