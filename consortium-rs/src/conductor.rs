@@ -32,6 +32,8 @@ pub enum Cue {
     Rescue,
     /// Code mode, reviewer: write acceptance tests from the agreed plan, before any code.
     Tests,
+    /// Code mode, reviewer: find the cause of a reported bug before the driver plans.
+    Diagnose,
 }
 
 impl Cue {
@@ -46,6 +48,7 @@ impl Cue {
             Cue::ReviewCode => Some(Stage::CodeReview),
             Cue::Fix | Cue::Rescue => Some(Stage::Fix),
             Cue::Tests => Some(Stage::Tests),
+            Cue::Diagnose => Some(Stage::Diagnosis),
         }
     }
 
@@ -244,6 +247,49 @@ fn with_code(note: String, code: &str) -> String {
 }
 
 /// How the driver should check its own work before it finishes.
+/// Whether the human's request reports something broken, so a reviewer diagnoses it first.
+pub fn reports_bug(request: &str) -> bool {
+    let l = request.to_lowercase();
+    [
+        "fail", "broken", "a bug", "the bug", "bugs", "crash", "error", "exception",
+        "doesn't work", "does not work", "isn't working", "not working", "wrong output", "regression",
+        "traceback", "panic",
+    ]
+    .iter()
+    .any(|w| l.contains(w))
+}
+
+/// The CAUSE lines of a diagnosis.
+pub fn causes(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|l| {
+            let l = l.trim().trim_start_matches(['*', '`', '-', ' ']);
+            l.strip_prefix("CAUSE:").map(|c| c.trim_start_matches(['*', ' ']).trim().to_string())
+        })
+        .filter(|c| !c.is_empty())
+        .collect()
+}
+
+/// For the driver's plan: the cause a reviewer found on its own, to agree or differ with.
+fn diagnosis_note(chat: &Chat) -> String {
+    let since = chat.messages.iter().rposition(|m| matches!(m.author, Author::User)).unwrap_or(0);
+    let Some((by, found)) = chat.messages[since..].iter().find(|m| m.stage == Some(Stage::Diagnosis) && !m.error).and_then(|m| {
+        let found = causes(&m.content);
+        match &m.author {
+            Author::Model { name, .. } if !found.is_empty() => Some((name.clone(), found)),
+            _ => None,
+        }
+    }) else {
+        return String::new();
+    };
+    format!(
+        "\n\n(Moderator: {by} looked for the cause on its own, without seeing your plan: {}. Find the cause \
+         yourself too, then start your plan with one line: `CAUSE AGREES` if you found the same, or `CAUSE \
+         DIFFERS: <what you found and why theirs is wrong or incomplete>`.)",
+        found.join("; ")
+    )
+}
+
 /// The acceptance tests a reviewer wrote for this request, if any: who and which files.
 pub fn acceptance_tests(chat: &Chat) -> Option<(String, Vec<String>)> {
     let since = chat.messages.iter().rposition(|m| matches!(m.author, Author::User)).unwrap_or(0);
@@ -516,6 +562,16 @@ fn cue_text(chat: &Chat, cue: Cue, code: &str) -> Option<String> {
             "(Moderator: keep the discussion going. Respond to the other participants' latest points, \
              or reply {SILENCE} if you have nothing to add.)"
         ),
+        Cue::Diagnose => with_code(
+            format!(
+                "(Moderator: the human reports something broken. Before {driver} plans a fix, find the cause on \
+                 your own: READ the files involved and RUN the failing command if there is one. Don't fix \
+                 anything and don't write files. Answer only with one line per separate cause, `CAUSE: <the file, \
+                 the function or line, and what's wrong>`, or `CAUSE: unknown — <what you'd need>` if you can't \
+                 tell. Nothing else.)"
+            ),
+            code,
+        ),
         Cue::Plan => with_code(
             "(Moderator: you're the driver. Before writing any code, propose a short plan for the human's \
              latest request: the approach, the key choices and why, and the files you'd create or change. \
@@ -528,7 +584,8 @@ fn cue_text(chat: &Chat, cue: Cue, code: &str) -> Option<String> {
              open), add one line per real choice: `ASSUMING: <your reading> (not <the other reading>)`. Skip it \
              for things any sensible reading agrees on. Under 250 words. Don't write the code yet: the others \
              will review the plan first.)"
-                .into(),
+                .to_string()
+                + &diagnosis_note(chat),
             code,
         ),
         Cue::Critique => with_code(
@@ -1360,6 +1417,19 @@ mod tests {
     }
 
     #[test]
+    fn bug_reports_and_causes() {
+        assert!(reports_bug("The tests fail (python3 -m unittest). Find out why and fix it."));
+        assert!(reports_bug("Clicking save crashes the app"));
+        assert!(reports_bug("the menu doesn't work on mobile"));
+        assert!(!reports_bug("Add a double jump and a level timer."));
+        assert!(!reports_bug("Build a small todo app in Rust."));
+        assert_eq!(
+            causes("**CAUSE:** paging.py `page`: offset uses number * per_page\n- CAUSE: window doesn't shift back\nnoise"),
+            vec!["paging.py `page`: offset uses number * per_page".to_string(), "window doesn't shift back".to_string()]
+        );
+    }
+
+    #[test]
     fn acceptance_tests_reach_the_build() {
         use crate::data::{ChatMessage, Effort, ModelKind, Participant, Provider, Workspace};
         let p = |provider, id: &str, name: &str| Participant {
@@ -1857,7 +1927,7 @@ mod live_build {
         // One reply, with the app's lookup loop. Commands run without asking here.
         let mut reply = async |chat: &Chat, me: &Participant, cue: Cue| -> (String, Vec<String>, Vec<String>) {
             let files = crate::project::list_files(&root);
-            let code = if matches!(cue, Cue::Plan | Cue::Critique | Cue::Build | Cue::ReviewCode | Cue::Fix | Cue::Tests) {
+            let code = if matches!(cue, Cue::Plan | Cue::Critique | Cue::Build | Cue::ReviewCode | Cue::Fix | Cue::Tests | Cue::Diagnose) {
                 let since = chat.messages.iter().rposition(|m| matches!(m.author, Author::User)).unwrap_or(0);
                 let changed: Vec<String> = chat.messages[since..].iter().flat_map(|m| m.files.clone()).collect();
                 let focus: String = chat.messages[since..].iter().map(|m| m.content.as_str()).collect::<Vec<_>>().join("\n");
@@ -1977,6 +2047,11 @@ mod live_build {
             chat.project.quick = true;
             chat.messages.push(msg(as_model(&driver), Some(Stage::Build), built, vec![]));
         } else {
+        if reports_bug(&std::env::var("MSG").unwrap_or_default()) {
+            let (diag, _, looked) = reply(&chat, &reviewer, Cue::Diagnose).await;
+            println!("===== DIAGNOSIS ({:.0?}) by {} looked {looked:?}\n{diag}\n", started.elapsed(), reviewer.name);
+            chat.messages.push(msg(as_model(&reviewer), Some(Stage::Diagnosis), diag, vec![]));
+        }
         let (plan, _, looked) = reply(&chat, &driver, Cue::Plan).await;
         println!("===== PLAN ({:.0?}) looked {looked:?}\n{plan}\n", started.elapsed());
         if std::env::var("PLAN_ONLY").is_ok() {
@@ -1984,7 +2059,7 @@ mod live_build {
         }
         let (plan, size) = plan_size(&plan);
         println!("===== SIZE {size:?}");
-        chat.project.quick = size == Some(true);
+        chat.project.quick = size == Some(true) && !plan.contains("CAUSE DIFFERS");
         chat.messages.push(msg(as_model(&driver), Some(Stage::Plan), plan, vec![]));
         let crit = if chat.project.quick { APPROVE.to_string() } else { reply(&chat, &reviewer, Cue::Critique).await.0 };
         let approved = approval(&split_idea(&crit).0).is_some();

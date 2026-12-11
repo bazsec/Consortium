@@ -110,6 +110,8 @@ enum Step {
     Rescuing,
     /// A reviewer writes acceptance tests from the agreed plan, before the build.
     Testing,
+    /// A reviewer finds the cause of a reported bug on its own, before the plan.
+    Diagnosing,
 }
 
 impl Step {
@@ -124,6 +126,7 @@ impl Step {
             Step::Fixing => "Fixing",
             Step::Rescuing => "Taking over",
             Step::Testing => "Writing acceptance tests",
+            Step::Diagnosing => "Finding the cause",
         }
     }
 }
@@ -1041,12 +1044,15 @@ impl App {
             .map(|i| (chat.participants[i].key(), chat.participants[i].kind))
             .collect();
         let mode = chat.mode;
+        // A bug report: a reviewer looks for the cause on its own first.
+        let diagnose = conductor::reports_bug(&text) && !chat.reviewers().is_empty() && chat.project.folder.is_some();
         self.touch(&chat_id);
         self.save_chat(&chat_id);
 
         // Code mode: the driver plans first and the others review it.
         if code && !mentions {
-            return Task::batch([self.scroll_end(), self.begin_step(&chat_id, Step::Planning)]);
+            let first = if diagnose { Step::Diagnosing } else { Step::Planning };
+            return Task::batch([self.scroll_end(), self.begin_step(&chat_id, first)]);
         }
 
         let mut tasks = vec![self.scroll_end()];
@@ -1134,6 +1140,7 @@ impl App {
             Step::Fixing => (vec![driver], Cue::Fix),
             // One reviewer writes them: tests from a model that won't write the code.
             Step::Testing => (chat.reviewers().iter().take(1).map(|p| p.key()).collect(), Cue::Tests),
+            Step::Diagnosing => (chat.reviewers().iter().take(1).map(|p| p.key()).collect(), Cue::Diagnose),
             Step::CodeReviewing => {
                 // After a rescue, the one who wrote the fix doesn't review it; the driver does.
                 let rescuer = self
@@ -1267,6 +1274,8 @@ impl App {
             }
             // Whatever the tests turn came to, the driver builds next.
             Step::Testing => self.begin_step(chat_id, Step::Building),
+            // Whatever the diagnosis found, the driver plans next, seeing it.
+            Step::Diagnosing => self.begin_step(chat_id, Step::Planning),
             Step::Building => {
                 let wrote = chat
                     .messages
@@ -1452,7 +1461,7 @@ impl App {
             (Workspace::Code, Some(folder)) => project::list_files(folder),
             _ => Vec::new(),
         };
-        let needs_code = matches!(cue, Cue::Plan | Cue::Critique | Cue::Build | Cue::ReviewCode | Cue::Fix | Cue::Rescue | Cue::Tests);
+        let needs_code = matches!(cue, Cue::Plan | Cue::Critique | Cue::Build | Cue::ReviewCode | Cue::Fix | Cue::Rescue | Cue::Tests | Cue::Diagnose);
         let mut code = match (&chat.project.folder, needs_code) {
             (Some(folder), true) => {
                 let (changed, focus) = focus_of(chat);
@@ -1685,8 +1694,10 @@ impl App {
                 // The driver's sizing: small changes skip the plan review.
                 if message.stage == Some(Stage::Plan) {
                     let (rest, size) = conductor::plan_size(&message.content);
+                    // Disagreeing with the reviewer's diagnosis: the plan review settles it, however small.
+                    let disputed = rest.contains("CAUSE DIFFERS");
                     message.content = rest;
-                    quick = Some(size == Some(true));
+                    quick = Some(size == Some(true) && !disputed);
                 }
                 // A reviewer's idea, kept apart from its verdict.
                 if matches!(message.stage, Some(Stage::Critique | Stage::CodeReview)) {

@@ -6,6 +6,13 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — #68 blind diagnosis for bug reports
+- A request that reports something broken (fail, broken, crash, error, doesn't work, wrong output, traceback, …) now starts with a "Finding the cause" step: the first reviewer READs and RUNs on its own, without any plan to see, and answers only `CAUSE:` lines. The driver's plan then has to open with `CAUSE AGREES` or `CAUSE DIFFERS: …`. A disputed cause sends the plan to the full plan review even when it's sized small.
+- This runs before the plan, not inside the critique, because bug fixes are usually sized small and skip the critique (the twelfth audit did).
+- Live, the twelfth audit's paging project: Grok ran the tests and named both causes exactly (4 s); ChatGPT's plan: "CAUSE AGREES"; fixed, tests pass, 24 s in all (23 s without the step). A live "differs" case hasn't happened yet.
+- Tested: bug-report detection (and not on feature requests), CAUSE parsing with markdown; 60 pass; app launches.
+- Next: #69 regression tests for bug fixes.
+
 ### 2026-12-11 — #67 reviews leave no files behind
 - The app lists the project's files when a plan or code review starts; when it finishes, any new file (a review writes none) is moved to `.consortium/leftovers/<time>/` with its path kept, empty folders the check made are removed, and the review gets a line: "Moved 1 file the checks left in the project (todos.json) to .consortium/leftovers." Moved, not deleted, in case one was wanted. Skipped when the project is too big to list in full (500 files), so nothing past the cap is mistaken for new.
 - The note is added after the verdict is read (text after "[APPROVE]" once broke approval parsing).

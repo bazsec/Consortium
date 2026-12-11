@@ -85,3 +85,6 @@ Asking models to stay inside the project wasn't enough (ninth audit: a copy to /
 ## Acceptance tests come from a reviewer, before the code (2026-12-11)
 A model grading its own code with its own tests shares its own blind spots. For builds sized larger than small, the first reviewer writes black-box tests from the agreed plan before any code exists; the driver must pass them and may only argue (not quietly change) a wrong one. Small changes skip it, since the time (about a minute) isn't worth it there.
 
+## Bug reports get a second, blind diagnosis first (2026-12-11)
+A wrong diagnosis is the most expensive mistake in a bug fix, and one model can't check its own. For a bug report, a reviewer names the cause before any plan exists; the driver must agree or say why not, and a disagreement goes to the plan review. Costs a few seconds (4 s live).
+

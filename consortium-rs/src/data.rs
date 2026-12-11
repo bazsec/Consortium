@@ -693,6 +693,8 @@ pub enum Stage {
     Block,
     /// A reviewer writes acceptance tests from the plan, before the build.
     Tests,
+    /// A reviewer finds the cause of a reported bug on its own, before the plan.
+    Diagnosis,
 }
 
 impl Stage {
@@ -708,6 +710,7 @@ impl Stage {
             Stage::Fix => "Fixes",
             Stage::Block => "Blocks",
             Stage::Tests => "Acceptance tests",
+            Stage::Diagnosis => "Diagnosis",
         }
     }
 }
