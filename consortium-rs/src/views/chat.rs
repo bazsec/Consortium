@@ -260,6 +260,9 @@ fn header<'a>(app: &'a App, chat: &'a Chat, busy: bool, p: Pal) -> Element<'a, M
     if busy {
         title_row = title_row.push(pill("Live", p.accent_soft, p.accent));
     }
+    if !app.settings.groups.is_empty() {
+        title_row = title_row.push(project_menu(app, chat, p));
+    }
 
     container(
         row![
@@ -688,3 +691,33 @@ fn composer<'a>(app: &'a App, chat: &'a Chat, busy: bool, p: Pal) -> Element<'a,
 
 #[allow(dead_code)]
 const MONO: Font = Font::MONOSPACE;
+
+/// One entry in the "move to project" dropdown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct GroupChoice {
+    id: Option<String>,
+    name: String,
+}
+
+impl std::fmt::Display for GroupChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.name)
+    }
+}
+
+fn project_menu<'a>(app: &'a App, chat: &'a Chat, p: Pal) -> Element<'a, Message> {
+    let mut choices = vec![GroupChoice { id: None, name: "No project".into() }];
+    choices.extend(app.settings.groups.iter().map(|g| GroupChoice { id: Some(g.id.clone()), name: g.name.clone() }));
+    let selected = choices.iter().find(|c| c.id == chat.group).cloned();
+    row![
+        style::icon(Icon::Folder, 13.0, if chat.group.is_some() { p.accent } else { p.faint }),
+        iced::widget::pick_list(choices, selected, |c: GroupChoice| Message::MoveChat(c.id))
+            .text_size(12.5)
+            .padding([4, 8])
+            .style(style::dropdown(p))
+            .menu_style(style::dropdown_menu(p)),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center)
+    .into()
+}

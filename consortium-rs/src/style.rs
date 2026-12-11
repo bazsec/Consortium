@@ -1,6 +1,6 @@
 //! Colors, component styles and icons.
 
-use iced::widget::{button, container, scrollable, svg, text_editor, text_input};
+use iced::widget::{button, container, overlay::menu, pick_list, scrollable, svg, text_editor, text_input};
 use iced::{Background, Border, Color, Shadow, Theme, Vector, border, color};
 
 #[derive(Debug, Clone, Copy)]
@@ -355,6 +355,30 @@ pub fn input(p: Pal) -> impl Fn(&Theme, text_input::Status) -> text_input::Style
     }
 }
 
+pub fn dropdown(p: Pal) -> impl Fn(&Theme, pick_list::Status) -> pick_list::Style {
+    move |_, status| pick_list::Style {
+        text_color: p.text,
+        placeholder_color: p.muted,
+        handle_color: p.faint,
+        background: match status {
+            pick_list::Status::Hovered | pick_list::Status::Opened { .. } => p.hover.into(),
+            _ => Color::TRANSPARENT.into(),
+        },
+        border: Border { color: p.border, width: 1.0, radius: 9.0.into() },
+    }
+}
+
+pub fn dropdown_menu(p: Pal) -> impl Fn(&Theme) -> menu::Style {
+    move |_| menu::Style {
+        background: p.raised.into(),
+        border: Border { color: p.border, width: 1.0, radius: 10.0.into() },
+        text_color: p.text,
+        selected_text_color: p.text,
+        selected_background: p.hover.into(),
+        shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.35), offset: Vector::new(0.0, 6.0), blur_radius: 18.0 },
+    }
+}
+
 pub fn editor(p: Pal) -> impl Fn(&Theme, text_editor::Status) -> text_editor::Style {
     move |_, _| text_editor::Style {
         background: Color::TRANSPARENT.into(),
@@ -425,6 +449,9 @@ pub enum Icon {
     Pen,
     Back,
     Refresh,
+    ChevronRight,
+    ChevronDown,
+    FolderPlus,
 }
 
 impl Icon {
@@ -448,6 +475,9 @@ impl Icon {
             Icon::Key => r#"<circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3L21 2M17 6l3 3M14 9l2 2"/>"#,
             Icon::Check => r#"<path d="M20 6L9 17l-5-5"/>"#,
             Icon::Code => r#"<path d="M16 18l6-6-6-6M8 6l-6 6 6 6"/>"#,
+            Icon::ChevronRight => r#"<path d="M9 6l6 6-6 6"/>"#,
+            Icon::ChevronDown => r#"<path d="M6 9l6 6 6-6"/>"#,
+            Icon::FolderPlus => r#"<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v5M9.5 13.5h5"/>"#,
             Icon::Folder => r#"<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>"#,
             Icon::File => r#"<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/>"#,
             Icon::Pen => r#"<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>"#,

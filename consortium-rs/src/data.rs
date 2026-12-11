@@ -462,6 +462,17 @@ pub struct Settings {
     pub together_checked_at: i64,
     /// Model keys that failed with an access error at runtime.
     pub hidden_models: Vec<String>,
+    /// Sidebar projects that group chats together.
+    pub groups: Vec<Group>,
+}
+
+/// A sidebar project: a named folder of chats (shown as "Projects").
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Group {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub open: bool,
 }
 
 impl Settings {
@@ -506,6 +517,7 @@ impl Default for Settings {
             together_access: Default::default(),
             together_checked_at: 0,
             hidden_models: Vec::new(),
+            groups: Vec::new(),
         }
     }
 }
@@ -686,6 +698,9 @@ pub struct Chat {
     pub workspace: Workspace,
     #[serde(default)]
     pub project: Project,
+    /// The sidebar project this chat is filed under.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 
 impl Chat {
@@ -733,6 +748,7 @@ impl Chat {
             messages: Vec::new(),
             workspace: Workspace::Chat,
             project: Project::default(),
+            group: None,
         }
     }
 }

@@ -19,6 +19,7 @@ use std::time::Duration;
 
 pub const MESSAGES_SCROLL: &str = "messages";
 pub const COMPOSER: &str = "composer";
+pub const RENAME: &str = "rename-project";
 
 /// The brands Consortium offers: everything else is left out. Chat families
 /// in display order, with how many models of each to feature.
@@ -141,6 +142,8 @@ pub struct App {
     pub current: Option<String>,
     /// Chat or Code: each has its own list of chats.
     pub workspace: Workspace,
+    /// (project id, name being typed) while a project is renamed.
+    pub renaming: Option<(String, String)>,
 
     /// Every chat/image model listed by the connected providers.
     pub models: Vec<ModelInfo>,
@@ -193,6 +196,15 @@ pub enum Message {
     SelectChat(String),
     DeleteChat(String),
     TogglePin(String),
+    // Projects
+    NewGroup,
+    NewChatIn(String),
+    ToggleGroup(String),
+    RenameGroup(String),
+    RenameInput(String),
+    RenameDone,
+    DeleteGroup(String),
+    MoveChat(Option<String>),
     // Chat
     Composer(text_editor::Action),
     Suggest(String),
@@ -266,6 +278,7 @@ impl App {
             bio_editor: text_editor::Content::with_text(&settings.user_bio),
             current: chats.first().map(|c| c.id.clone()),
             workspace: chats.first().map(|c| c.workspace).unwrap_or_default(),
+            renaming: None,
             store,
             settings,
             onboarding,
@@ -610,9 +623,17 @@ impl App {
     }
 
     fn new_chat(&mut self) {
+        self.new_chat_in(None);
+    }
+
+    fn new_chat_in(&mut self, group: Option<String>) {
         // Reuse an empty chat instead of piling them up.
         let workspace = self.workspace;
-        if let Some(empty) = self.chats.iter().find(|c| c.messages.is_empty() && c.workspace == workspace) {
+        if let Some(empty) = self
+            .chats
+            .iter()
+            .find(|c| c.messages.is_empty() && c.workspace == workspace && c.group == group)
+        {
             self.current = Some(empty.id.clone());
             self.render_current();
             return;
@@ -620,6 +641,16 @@ impl App {
         let participants = self.default_participants();
         let mut chat = Chat::new(participants);
         chat.workspace = workspace;
+        // A new code chat in a project starts in the folder its last code chat used.
+        if workspace == Workspace::Code && group.is_some() {
+            chat.project.folder = self
+                .chats
+                .iter()
+                .filter(|c| c.group == group && c.workspace == Workspace::Code)
+                .max_by_key(|c| c.updated_at)
+                .and_then(|c| c.project.folder.clone());
+        }
+        chat.group = group;
         self.current = Some(chat.id.clone());
         self.store.save_chat(&chat);
         self.chats.insert(0, chat);
@@ -1241,6 +1272,85 @@ impl App {
                 }
                 Task::none()
             }
+            Message::NewGroup => {
+                let group = data::Group { id: data::new_id(), name: "New project".into(), open: true };
+                self.renaming = Some((group.id.clone(), String::new()));
+                self.settings.groups.insert(0, group);
+                self.store.save_settings(&self.settings);
+                operation::focus(RENAME)
+            }
+            Message::NewChatIn(id) => {
+                if self.onboarding.is_some() {
+                    return Task::none();
+                }
+                if let Some(g) = self.settings.groups.iter_mut().find(|g| g.id == id) {
+                    g.open = true;
+                }
+                self.store.save_settings(&self.settings);
+                self.new_chat_in(Some(id));
+                self.attachments.clear();
+                operation::focus(COMPOSER)
+            }
+            Message::ToggleGroup(id) => {
+                if let Some(g) = self.settings.groups.iter_mut().find(|g| g.id == id) {
+                    g.open = !g.open;
+                }
+                self.store.save_settings(&self.settings);
+                Task::none()
+            }
+            Message::RenameGroup(id) => {
+                let name = self.settings.groups.iter().find(|g| g.id == id).map(|g| g.name.clone());
+                let Some(name) = name else { return Task::none() };
+                self.renaming = Some((id, name));
+                operation::focus(RENAME)
+            }
+            Message::RenameInput(text) => {
+                if let Some((_, name)) = &mut self.renaming {
+                    *name = text;
+                }
+                Task::none()
+            }
+            Message::RenameDone => {
+                if let Some((id, name)) = self.renaming.take() {
+                    let name = name.trim();
+                    if let Some(g) = self.settings.groups.iter_mut().find(|g| g.id == id)
+                        && !name.is_empty()
+                    {
+                        g.name = name.to_string();
+                    }
+                    self.store.save_settings(&self.settings);
+                }
+                Task::none()
+            }
+            Message::DeleteGroup(id) => {
+                // The chats stay; they just leave the project.
+                self.settings.groups.retain(|g| g.id != id);
+                self.store.save_settings(&self.settings);
+                let moved: Vec<String> =
+                    self.chats.iter().filter(|c| c.group.as_ref() == Some(&id)).map(|c| c.id.clone()).collect();
+                for chat_id in moved {
+                    if let Some(c) = self.chat_mut(&chat_id) {
+                        c.group = None;
+                    }
+                    self.save_chat(&chat_id);
+                }
+                if self.renaming.as_ref().is_some_and(|(r, _)| r == &id) {
+                    self.renaming = None;
+                }
+                Task::none()
+            }
+            Message::MoveChat(group) => {
+                let Some(id) = self.current.clone() else { return Task::none() };
+                if let Some(g) = group.as_ref().and_then(|g| self.settings.groups.iter_mut().find(|x| &x.id == g)) {
+                    g.open = true;
+                    self.store.save_settings(&self.settings);
+                }
+                if let Some(c) = self.chat_mut(&id) {
+                    c.group = group;
+                }
+                self.save_chat(&id);
+                Task::none()
+            }
             Message::TogglePin(id) => {
                 if let Some(chat) = self.chat_mut(&id) {
                     chat.pinned = !chat.pinned;
@@ -1682,7 +1792,9 @@ impl App {
                 self.import(path)
             }
             Message::Escape => {
-                if self.picker.is_some() && self.onboarding.is_none() {
+                if self.renaming.is_some() {
+                    self.renaming = None;
+                } else if self.picker.is_some() && self.onboarding.is_none() {
                     self.picker = None;
                 } else if self.settings_open {
                     return self.update(Message::CloseSettings);
