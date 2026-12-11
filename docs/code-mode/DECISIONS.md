@@ -94,3 +94,6 @@ A wrong diagnosis is the most expensive mistake in a bug fix, and one model can'
 ## Crashes on bad input are always a reviewable problem (2026-12-11)
 Grok tested a missing folder, saw the traceback and approved, because "no style nits" and "block only serious problems" let it file a crash under taste. Saying plainly that a crash on bad input counts closes that gap without loosening the rule against nitpicking. Small changes also get the check-first push now: the 3-second rubber stamp cost more than the ~25 s of checking.
 
+## The core concept is "the best ideas win" (2026-12-11, Brett)
+Consortium had drifted toward one driver with inspectors: the driver's idea sets the ceiling and reviewers only react. Brett's concept is that models with different strengths compete and the best idea wins. Future work favours competition and selection (blind competing plans, cross-scoring, learned strengths, protected outliers) over adding more review rules. Brett stays the final judge of taste; models judge whether things work.
+

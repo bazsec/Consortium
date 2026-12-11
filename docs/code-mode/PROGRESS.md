@@ -6,6 +6,10 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — core concept set: the best ideas win
+- Brett set the core concept: different models' strengths, with the best idea winning. Added #74 competing plans, #75 learned strengths and #76 protect the outlier at the top of the roadmap.
+- Next: #74.
+
 ### 2026-12-11 — #72 small changes get checked; #73 hold new code to its neighbours
 - A bare approval of a change sized small now gets one push too (CHECK_FIRST_SMALL: run the check and at least one edge case such as a bad input, a missing file or an error path); the lone reviewer's "try to break it" applies to small changes as well. The code review asks that errors, messages and exit codes match the neighbouring code, and both edge-case prompts say a crash, traceback, panic or uncaught exception on bad input is a problem to raise unless the request wants it.
 - Live, the fourteenth audit's CSV export again: with the push alone Grok ran its own edge cases and saw FileNotFoundError, but still approved. With the crash rule it blocked, compared with `cmd_add`, and wrote a PROOF; the fix catches OSError, prints "cannot write …" and returns 2. 48 s instead of 23 s, and the shipped code no longer crashes.

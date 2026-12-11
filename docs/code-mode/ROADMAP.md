@@ -5,6 +5,16 @@ fewer than 5 items are open, run an audit and add more.
 
 Status: todo / doing / done. Each item has a one-line test for "done".
 
+## Core concept: the best ideas win (set by Brett, 2026-12-11)
+
+Different models have different strengths; Consortium exists so the best idea wins, whichever model had it. Reviewing for bugs serves this, but isn't the point. These come first.
+
+| # | Item | Status | Done when |
+|---|------|--------|-----------|
+| 74 | Competing plans: for a new project or big feature, every model plans blind, then each scores the others' plans (never its own) | todo | Brett sees the plans side by side with scores and picks one or merges parts, and the build follows that choice |
+| 75 | Learned strengths: record whose plans were chosen and whose objections proved right (PROOF red then green), per kind of task | todo | Roles (driver, reviewer kinds) are suggested from the record for games, UI, data, debugging and so on |
+| 76 | Protect the outlier: a distinctive idea that was outvoted still reaches Brett | todo | Outvoted but distinctive proposals are shown with one line each and can be built next |
+
 ## P0
 
 | # | Item | Status | Done when |
