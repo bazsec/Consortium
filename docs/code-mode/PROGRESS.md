@@ -6,6 +6,12 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — #62 Godot runs keep their saves inside the project
+- Any command the models run that calls Godot (the check, their tests, their own scripts) now gets `HOME` set to `.consortium/home` in the project, so `user://` saves land there instead of the player's real save folder. HOME is set after the login profile loads, so PATH still comes from the real home; other commands are untouched. Screenshots do the same. The Run button keeps the real home, since that's real play.
+- Checked: Godot reports its user folder under `.consortium/home` with HOME set; the platformer's flow test passes that way; the real save file wasn't touched.
+- Tested: Godot commands get the project home, others keep the real one; 53 pass.
+- Next: #63 a reviewer that blocks proves the bug with a failing test.
+
 ### 2026-12-11 — #61 speed: Grok was thinking at full effort every time
 - Timed every turn of the tenth audit's task (double jump + best times in the Godot game): 960 s in all; Grok's code review alone was 782 s (all model time, 482 chars out), its critique 93 s; ChatGPT's turns 6–46 s.
 - Cause: the effort setting was never sent to xAI, so Grok always ran at its own default. Probed `grok-4.7` on the same review: default 97 s, Low 23 s, Medium 65 s, High 124 s; xAI accepts low/medium/high. Now Grok gets its effort like the others (Max maps to "high" for xAI). The default effort is Medium.

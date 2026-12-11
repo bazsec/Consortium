@@ -1399,6 +1399,7 @@ async fn godot_screenshot(root: std::path::PathBuf) -> Option<std::path::PathBuf
     let run = tokio::process::Command::new(bin)
         .args(godot_shot_args(&dir, &frames))
         .current_dir(&root_real)
+        .env("HOME", godot_home(&root_real))
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -1686,6 +1687,23 @@ pub async fn run_command_live(root: std::path::PathBuf, cmd: String, on_output: 
 
 /// Like `run_command_live`, with a time limit of its own (None: until it ends
 /// or is stopped, for the human's own runs such as a dev server).
+/// Where Godot keeps `user://` (saves, settings) during the models' runs: inside the project, so a
+/// test can't overwrite the player's real saves. The Run button keeps the real home.
+pub fn godot_home(root: &Path) -> std::path::PathBuf {
+    root.join(".consortium/home")
+}
+
+/// For a command that runs Godot: an `export HOME=…;` to put before it. Set after the login profile
+/// has loaded, so PATH and the rest still come from the real home.
+fn godot_home_prefix(root: &Path, cmd: &str) -> String {
+    if !cmd.to_lowercase().contains("godot") {
+        return String::new();
+    }
+    let home = godot_home(root);
+    let _ = std::fs::create_dir_all(&home);
+    format!("export HOME={}; ", shell_quote(&home.to_string_lossy()))
+}
+
 pub async fn run_command_for(
     root: std::path::PathBuf,
     cmd: String,
@@ -1703,7 +1721,7 @@ pub async fn run_command_for(
     let _clear = ClearDir(scratch.clone());
     let child = tokio::process::Command::new("/bin/zsh")
         .arg("-lc")
-        .arg(format!("{{ {cmd}\n}} 2>&1"))
+        .arg(format!("{{ {}{cmd}\n}} 2>&1", godot_home_prefix(&root, &cmd)))
         .current_dir(&root)
         .env("TMPDIR", &scratch)
         .stdin(std::process::Stdio::null())
@@ -1926,6 +1944,11 @@ mod tests {
     async fn commands_get_a_scratch_folder_inside_the_project() {
         let root = std::env::temp_dir().join(format!("consortium-scratch-{}", crate::data::new_id()));
         std::fs::create_dir_all(&root).unwrap();
+        // Godot runs get a home inside the project; other commands keep the real one.
+        let r = run_command(root.clone(), "echo godot $HOME".into()).await;
+        assert!(r.output.contains(".consortium/home"), "{}", r.output);
+        let r = run_command(root.clone(), "echo $HOME".into()).await;
+        assert!(!r.output.contains(".consortium"), "{}", r.output);
         let r = run_command(root.clone(), "echo $TMPDIR; touch $TMPDIR/x && ls $TMPDIR".into()).await;
         assert_eq!(r.code, Some(0));
         assert!(r.output.contains(".consortium/tmp/") && r.output.contains("x"), "{}", r.output);

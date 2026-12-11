@@ -1,12 +1,14 @@
-# Plan: #37 Time (and rough cost) per step
+# Plan: #63 A blocking reviewer proves the bug
 
 ## Goal
-Each step shows how long it took, so slow steps are visible to Brett and to me (#61).
+When a reviewer blocks for a bug, it writes a small failing test for it (red). The fix turn must make that test pass (green), and the app runs it to confirm. Two models, one red-then-green loop.
 
 ## Approach
-- Record when each reply starts and ends (it already has a timestamp; add a duration).
-- Show "· 2m 10s" next to the step label of each reply in Code mode.
-- Rough cost later (needs token counts per provider).
+- Code review prompt: a [BLOCK] for a bug comes with `PROOF:` + a RUN block (a test or script that fails now and should pass when fixed). Put scratch tests in $TMPDIR, or a real test file if the project has a tests folder.
+- The app keeps the PROOF command with the review.
+- Fix prompt: shows the PROOF and says it must pass.
+- After the fix, the app runs the PROOF again and notes red → green (or still red) in the chat.
 
 ## Tests
-- Unit: duration formatting; duration stored when a reply finishes.
+- Unit: parse PROOF from a review; the fix prompt includes it.
+- Live: the snake or platformer with a planted bug; Grok blocks with a PROOF that fails; the fix makes it pass.
