@@ -1534,7 +1534,14 @@ mod live_build {
         // One reply, with the app's lookup loop. Commands run without asking here.
         let mut reply = async |chat: &Chat, me: &Participant, cue: Cue| -> (String, Vec<String>, Vec<String>) {
             let files = crate::project::list_files(&root);
-            let code = if matches!(cue, Cue::Plan | Cue::Critique | Cue::Build | Cue::ReviewCode | Cue::Fix) { crate::project::snapshot(&root) } else { String::new() };
+            let code = if matches!(cue, Cue::Plan | Cue::Critique | Cue::Build | Cue::ReviewCode | Cue::Fix) {
+                let since = chat.messages.iter().rposition(|m| matches!(m.author, Author::User)).unwrap_or(0);
+                let changed: Vec<String> = chat.messages[since..].iter().flat_map(|m| m.files.clone()).collect();
+                let focus: String = chat.messages[since..].iter().map(|m| m.content.as_str()).collect::<Vec<_>>().join("\n");
+                let snap = crate::project::snapshot_focused(&root, &changed, &focus);
+                println!("   (snapshot {} KB for {:?})", snap.len() / 1024, cue);
+                snap
+            } else { String::new() };
             let base = build_request(chat, me, "Brett", "", cue, &files, &code);
             let mut extra: Vec<Turn> = Vec::new();
             let mut saved = Vec::new();

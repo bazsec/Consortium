@@ -1389,7 +1389,10 @@ impl App {
         };
         let needs_code = matches!(cue, Cue::Plan | Cue::Critique | Cue::Build | Cue::ReviewCode | Cue::Fix | Cue::Rescue);
         let mut code = match (&chat.project.folder, needs_code) {
-            (Some(folder), true) => project::snapshot(folder),
+            (Some(folder), true) => {
+                let (changed, focus) = focus_of(chat);
+                project::snapshot_focused(folder, &changed, &focus)
+            }
             _ => String::new(),
         };
         // Reviewers that can see images get the latest screenshot of the page.
@@ -1851,7 +1854,8 @@ impl App {
                     continue;
                 }
                 let files = project::list_files(&folder);
-                let code = project::snapshot(&folder);
+                let (changed, focus) = focus_of(chat);
+                let code = project::snapshot_focused(&folder, &changed, &focus);
                 let req = conductor::answer_request(
                     chat, driver, &name, &q, &self.user_name(), &self.settings.user_bio, &files, &code,
                 );
@@ -3556,6 +3560,29 @@ mod live {
             println!("  {f}: {}", list.join(" | "));
         }
     }
+}
+
+/// What the current request is about: files the team changed for it, and the
+/// words of the request and everything said since (to spot files by name).
+fn focus_of(chat: &Chat) -> (Vec<String>, String) {
+    let since = chat.messages.iter().rposition(|m| matches!(m.author, Author::User)).unwrap_or(0);
+    let mut changed: Vec<String> = Vec::new();
+    let mut focus = String::new();
+    for m in &chat.messages[since..] {
+        if m.error {
+            continue;
+        }
+        for f in &m.files {
+            if !changed.contains(f) {
+                changed.push(f.clone());
+            }
+        }
+        if focus.len() < 40_000 {
+            focus.push_str(&m.content);
+            focus.push('\n');
+        }
+    }
+    (changed, focus)
 }
 
 /// What an approved build would commit: the files the team wrote since the

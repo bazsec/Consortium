@@ -5,6 +5,12 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — #11 large projects
+- Projects whose code fits the 90 KB budget are sent whole, as before. Bigger ones now get, in full: files changed in this request first, then files named in the request, plan or reviews (path, file name or a distinctive stem), then the most recently changed. Every other file gets one outline line (size and top-level function/class names) instead of being silently dropped, with "READ any you need".
+- Live: a 400 KB project (100 inventory modules plus a small pricing module with a SAVE15 bug, older than the rest). The request named no file. The plan, seeing pricing.py only as an outline line ("subtotal, apply_code, total"), named it; build and review then got it in full. Sized small, fixed with a regression test, approved; 39 s. By hand: SAVE15 on $100 → $85 + shipping; tests pass.
+- Tested: unit test with 60 modules (changed and named files come first, outline names the functions, small projects unchanged); 41 pass; app launches.
+- Next: #12, stop that halts everything cleanly.
+
 ### 2026-12-11 — v011 released
 - Released **v011** (git commits and messages, Breaker, ASK, PLAY evidence, fresh browser, compact builds, the Grok fix). Universal binary, codesign OK, dmg VALID, version 11.
 - Next: #11, context for large projects.

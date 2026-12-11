@@ -26,7 +26,7 @@ Status: todo / doing / done. Each item has a one-line test for "done".
 | 8 | Reviewers check the diff and test results, and can block | done | A reviewer's "block" stops the step and the reason is shown |
 | 9 | The models keep PLAN.md and TODO.md in the user's project | done (#31 notes) | After a build, the project's TODO.md reflects what's done and what's next |
 | 10 | Git integration: commit per milestone, diff since last commit | done (commit; diff since commit is #48) | A milestone ends with a commit the human approved |
-| 11 | Context management for large projects (relevant files, summaries) | todo | A 200-file project builds without hitting token limits |
+| 11 | Context management for large projects (relevant files, summaries) | done | A 200-file project builds without hitting token limits |
 | 12 | Live "what the agent is doing now" status and a Stop that halts everything | todo | Stop mid-build leaves no half-written files and no running commands |
 | 13 | Long tasks: milestone after milestone with pause/steer/approve | todo | "Keep building" runs until NEXT: nothing, pausing for approval between milestones |
 | 14 | Robustness: provider failure, cut-off replies, rate limits, driver switch | todo | Killing the network mid-build recovers with a clear retry |
@@ -38,7 +38,7 @@ Status: todo / doing / done. Each item has a one-line test for "done".
 | 20 | The first command of every new project always needs a click, even safe read-only checks | done | A sensible default allow-list (ls, cat, node --check, python3 -m py_compile, cargo check) is on, and shown/editable in the Terminal tab |
 | 21 | Allow-rules can't be seen or removed | done | The Terminal tab lists "Always allowed" rules with a remove button |
 | 22 | Long-running commands give no feedback until they finish | done | Command output streams into the Terminal tab line by line |
-| 23 | Snapshot sends up to 90 KB of code on every build/review turn, even for tiny changes | todo | Build/review turns send the changed files plus a file list; the rest is READ on demand |
+| 23 | Snapshot sends up to 90 KB of code on every build/review turn, even for tiny changes | partly (#11 picks what matters; small projects still sent whole) | Build/review turns send the changed files plus a file list; the rest is READ on demand |
 | 24 | Reviewers in parallel each re-read the same files (cost) | todo | Lookups are cached per step and shared across reviewers |
 
 ## Asked for by Brett

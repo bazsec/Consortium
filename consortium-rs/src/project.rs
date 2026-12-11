@@ -74,6 +74,8 @@ pub fn name(root: &Path) -> String {
 const MAX_WRITE: usize = 2_000_000;
 /// How much of the project's code goes into a build or review request.
 const SNAPSHOT_BUDGET: usize = 90_000;
+/// Most of the outline lines for files not shown in full.
+const OUTLINE_BUDGET: usize = 12_000;
 const CODE_EXTS: &[&str] = &[
     "rs", "js", "mjs", "ts", "tsx", "jsx", "py", "html", "css", "json", "toml", "md", "txt", "c", "h", "cpp",
     "hpp", "cs", "go", "java", "kt", "swift", "lua", "gd", "glsl", "wgsl", "shader", "yaml", "yml", "xml", "sh",
@@ -563,7 +565,55 @@ pub fn apply_edits(current: &str, block: &str) -> Result<String, String> {
 
 /// The project's source files, for a build or review request: the most
 /// recently changed first, up to a size budget.
+#[cfg_attr(not(test), allow(dead_code))] // the live tests use it
 pub fn snapshot(root: &Path) -> String {
+    snapshot_focused(root, &[], "")
+}
+
+/// What a turn is about, to pick which files it sees in full.
+fn focus_rank(rel: &str, changed: &[String], focus: &str) -> u8 {
+    if changed.iter().any(|c| c == rel) {
+        return 0;
+    }
+    let name = rel.rsplit('/').next().unwrap_or(rel);
+    let stem = name.split('.').next().unwrap_or(name);
+    let named = focus.contains(rel)
+        || focus.contains(name)
+        || (stem.len() >= 4 && focus.to_lowercase().contains(&stem.to_lowercase()));
+    if named { 1 } else { 2 }
+}
+
+/// One line about a file not shown in full: its size and top-level names.
+pub fn outline(rel: &str, text: &str) -> String {
+    const STARTS: [&str; 12] =
+        ["def ", "class ", "function ", "async function ", "fn ", "pub fn ", "pub struct ", "struct ", "export ", "func ", "interface ", "type "];
+    let names: Vec<String> = text
+        .lines()
+        .filter(|l| !l.starts_with([' ', '\t']))
+        .filter_map(|l| {
+            let start = STARTS.iter().find(|s| l.starts_with(*s))?;
+            let mut rest = &l[start.len()..];
+            while let Some(r) = ["default ", "function ", "class ", "const ", "async "].iter().find_map(|w| rest.strip_prefix(w)) {
+                rest = r;
+            }
+            let name: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+            (!name.is_empty()).then_some(name)
+        })
+        .take(8)
+        .collect();
+    let lines = text.lines().count();
+    if names.is_empty() {
+        format!("- {rel} ({lines} lines)")
+    } else {
+        format!("- {rel} ({lines} lines): {}", names.join(", "))
+    }
+}
+
+/// The project's source files for a turn. Small projects are sent whole.
+/// Bigger ones get, in full and up to the budget: the files changed in this
+/// request, then those named in `focus` (the request, plan and reviews),
+/// then the most recently changed; the rest as one outline line each.
+pub fn snapshot_focused(root: &Path, changed: &[String], focus: &str) -> String {
     let mut files: Vec<(std::time::SystemTime, String)> = list_files(root)
         .into_iter()
         .filter(|rel| {
@@ -577,20 +627,34 @@ pub fn snapshot(root: &Path) -> String {
             (meta.len() < 200_000).then(|| (meta.modified().unwrap_or(std::time::UNIX_EPOCH), rel))
         })
         .collect();
-    files.sort_by(|a, b| b.0.cmp(&a.0));
+    files.sort_by(|a, b| {
+        focus_rank(&a.1, changed, focus).cmp(&focus_rank(&b.1, changed, focus)).then(b.0.cmp(&a.0))
+    });
     let mut out = String::new();
     let mut left_out = Vec::new();
     for (_, rel) in files {
         let Ok(text) = std::fs::read_to_string(root.join(&rel)) else { continue };
         let block = format!("FILE: {rel}\n````\n{}\n````\n\n", text.trim_end());
         if out.len() + block.len() > SNAPSHOT_BUDGET {
-            left_out.push(rel);
+            left_out.push(outline(&rel, &text));
             continue;
         }
         out.push_str(&block);
     }
     if !left_out.is_empty() {
-        out.push_str(&format!("(Not shown, to save space: {})\n", left_out.join(", ")));
+        let mut list = String::new();
+        let shown = left_out.len();
+        for line in &left_out {
+            if list.len() + line.len() > OUTLINE_BUDGET {
+                list.push_str(&format!("- …and {} more (LIST: . to see them all)\n", shown - list.lines().count()));
+                break;
+            }
+            list.push_str(line);
+            list.push('\n');
+        }
+        out.push_str(&format!(
+            "Other files, not shown in full to save space (READ any you need):\n{list}"
+        ));
     }
     out
 }
@@ -1531,6 +1595,43 @@ mod tests {
         println!("commit: {:?}", commit_paths(&root, &files, &std::env::var("MSG").unwrap()));
         println!("log: {:?}", git_log(&root, 3));
         println!("changed after: {:?}", changed_since_commit(&root));
+    }
+
+    /// cargo test live_snapshot -- --ignored --nocapture   (OUT=project, MSG=request)
+    #[test]
+    #[ignore]
+    fn live_snapshot() {
+        let root = std::path::PathBuf::from(std::env::var("OUT").unwrap());
+        let snap = snapshot_focused(&root, &[], &std::env::var("MSG").unwrap_or_default());
+        let full: Vec<&str> = snap.lines().filter_map(|l| l.strip_prefix("FILE: ")).collect();
+        println!("{} KB, {} files in full; first: {:?}", snap.len() / 1024, full.len(), &full[..full.len().min(5)]);
+        println!("pricing in full: {}", full.contains(&"shop/pricing.py"));
+    }
+
+    #[test]
+    fn focused_snapshots() {
+        let root = std::env::temp_dir().join(format!("consortium-snap-{}", crate::data::new_id()));
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        // 60 modules of ~3 KB each: too big to send whole.
+        for i in 0..60 {
+            let body = format!("def handler_{i}(x):\n    return x\n\nclass Model{i}:\n    pass\n{}", "# padding\n".repeat(300));
+            std::fs::write(root.join(format!("src/mod_{i:02}.py")), body).unwrap();
+        }
+        std::fs::write(root.join("src/billing.py"), "def charge(amount):\n    return amount\n").unwrap();
+        let snap = snapshot_focused(&root, &["src/mod_07.py".into()], "Fix the rounding in billing please");
+        assert!(snap.len() < SNAPSHOT_BUDGET + OUTLINE_BUDGET + 500);
+        let full = |rel: &str| snap.contains(&format!("FILE: {rel}\n"));
+        assert!(full("src/mod_07.py") && full("src/billing.py"), "changed and named files come first");
+        assert!(snap.contains("Other files, not shown in full"));
+        assert!(snap.contains("(305 lines): handler_"), "outline names the functions: {}", &snap[snap.len() - 400..]);
+        // A small project is sent whole, as before.
+        let small = std::env::temp_dir().join(format!("consortium-snap-{}", crate::data::new_id()));
+        std::fs::create_dir_all(&small).unwrap();
+        std::fs::write(small.join("a.py"), "x = 1\n").unwrap();
+        assert_eq!(snapshot_focused(&small, &[], ""), "FILE: a.py\n````\nx = 1\n````\n\n");
+        assert_eq!(outline("web/app.js", "export function start() {}\nexport default class App {}\n  function inner() {}\n"), "- web/app.js (3 lines): start, App");
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&small);
     }
 
     #[test]
