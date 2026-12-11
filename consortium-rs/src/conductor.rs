@@ -155,7 +155,10 @@ fn code_system_prompt(chat: &Chat, me: &Participant, user_name: &str, user_bio: 
              SEARCH: text to find in every file\n\
              LIST: folder (or LIST: . for everything)\n\
              RUN: a shell command to run in the project folder (build, test, run a script or a linter); \
-             commands run in zsh on macOS, so use python3, not python\n\
+             commands run in zsh on macOS, so use python3, not python. For a multi-line script (a heredoc, \
+             a Python snippet), put a bare `RUN:` line and then a ```sh code block holding the whole script. \
+             Stay inside the project folder: for scratch files use $TMPDIR, a folder the app gives each command \
+             and clears afterwards, never /tmp or other places on the Mac.\n\
              The human approves each command before it runs, and its output comes back to you. Use short, \
              non-interactive commands that finish on their own (no dev servers or watchers). Ask only for what \
              you need (at most 6 at a time). FILE and EDIT blocks in the same reply are saved before the \
@@ -914,6 +917,21 @@ example:\n\nRUN: npm test\nRUN: node -e \"console.log(require('./index.js').pars
 real test command and at least two inputs the plan doesn't mention. You'll see the results, then tick each plan \
 promise with ✓ or ✗ and give your verdict.)";
 
+/// The second push for a review that keeps announcing. If it has looked at
+/// nothing yet and the project has a check, hand it the exact line to write;
+/// otherwise ask for a verdict now.
+pub fn press(looked_nothing: bool, check: Option<&str>) -> String {
+    match (looked_nothing, check) {
+        (true, Some(check)) => format!(
+            "(App: you've said twice that you'll run checks, but nothing has run: nothing runs unless the line is \
+             in your reply. Reply now with exactly this line first:\n\nRUN: {check}\n\nthen at most two more RUN \
+             lines for inputs the plan doesn't mention, and nothing else. You'll get the results, then give your \
+             verdict.)"
+        ),
+        _ => VERDICT_NOW.to_string(),
+    }
+}
+
 /// The driver's own browser checks, as reviewers see them.
 pub fn play_evidence(who: &str, reports: &[String]) -> String {
     if reports.is_empty() {
@@ -1151,6 +1169,13 @@ mod tests {
         assert_eq!(play_evidence("ChatGPT", &[]), "");
         let e = play_evidence("ChatGPT", &["Script:\n```js\nclick('#a')\n```\nPLAY index.html ->\nLog:\nok".into()]);
         assert!(e.contains("ChatGPT tried the page") && e.contains("click('#a')") && e.contains("Log:\nok"), "{e}");
+    }
+
+    #[test]
+    fn pressing_a_stalled_review() {
+        assert!(press(true, Some("cargo test")).contains("\n\nRUN: cargo test\n\n"));
+        assert_eq!(press(false, Some("cargo test")), VERDICT_NOW);
+        assert_eq!(press(true, None), VERDICT_NOW);
     }
 
     #[test]
@@ -2216,10 +2241,10 @@ mod live_build {
                 extra.push(Turn { role: Role::User, text: LOOK_NUDGE.into(), images: vec![] });
                 continue;
             }
-            if asked.is_empty() && only_announces(&t) && extra.iter().any(|x| x.text == LOOK_NUDGE) && !extra.iter().any(|x| x.text == VERDICT_NOW) {
+            if asked.is_empty() && only_announces(&t) && extra.iter().any(|x| x.text == LOOK_NUDGE) && !extra.iter().any(|x| x.text == VERDICT_NOW || x.text.starts_with("(App: you've said twice")) {
                 println!("--- PRESSED after: {t}");
                 extra.push(Turn { role: Role::Assistant, text: t, images: vec![] });
-                extra.push(Turn { role: Role::User, text: VERDICT_NOW.into(), images: vec![] });
+                extra.push(Turn { role: Role::User, text: press(round_looked == 0, crate::project::detect_check(&root).as_deref()), images: vec![] });
                 continue;
             }
             if asked.is_empty() && bare_approval(&t) && !chat.project.quick && round_looked == 0 && !extra.iter().any(|x| x.text == CHECK_FIRST) {

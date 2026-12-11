@@ -846,9 +846,40 @@ const MAX_LOOKUPS: usize = 6;
 
 /// READ: / SEARCH: / LIST: lines outside code blocks.
 fn is_play_line(t: &str) -> bool {
-    let t = t.trim_start_matches(['-', '*', '>', ' ', '`']).trim_end_matches(['`', '*', ' ']).replacen(":**", ":", 1);
-    t == "PLAY:"
+    block_line(t).is_some()
 }
+
+/// A line that introduces a script in the next code block: `PLAY:` (a page
+/// script, Some(true)) or a bare `RUN:` / `RUN: sh` (a shell script, Some(false)).
+fn block_line(t: &str) -> Option<bool> {
+    let t = t.trim_start_matches(['-', '*', '>', ' ', '`']).trim_end_matches(['`', '*', ' ']).replacen(":**", ":", 1);
+    match t.as_str() {
+        "PLAY:" => Some(true),
+        "RUN:" | "RUN: sh" | "RUN: bash" | "RUN: zsh" | "RUN: shell" => Some(false),
+        _ => None,
+    }
+}
+
+/// A one-line command with a heredoc (`<< 'PY'`): its body can't come along
+/// on one line, so running it would run something else.
+pub fn lone_heredoc(cmd: &str) -> bool {
+    if cmd.contains('\n') {
+        return false;
+    }
+    let mut rest = cmd;
+    while let Some(i) = rest.find("<<") {
+        let after = &rest[i + 2..];
+        if !after.starts_with('<') && after.trim_start_matches('-').trim_start().starts_with(|c: char| c.is_alphanumeric() || c == '\'' || c == '"' || c == '_') {
+            return true;
+        }
+        rest = after.trim_start_matches('<');
+    }
+    false
+}
+
+/// What a model is told when it sends a heredoc on one RUN line.
+pub const HEREDOC_HINT: &str = "Not run: a RUN line is one line, so a heredoc's body can't come with it. Send a \
+multi-line script as a bare `RUN:` line followed by a ```sh code block holding the whole script.";
 
 /// A reply's text without its lookup lines (READ:, SEARCH:, LIST:, RUN:
 /// outside code fences, and PLAY: with its script), for showing what it said
@@ -896,9 +927,10 @@ pub fn strip_lookups(text: &str) -> String {
 pub fn parse_lookups(raw: &str) -> Vec<Lookup> {
     let mut out = Vec::new();
     let mut fence = 0usize;
-    // After a PLAY: line, the next code block is the script.
+    // After a PLAY: (or bare RUN:) line, the next code block is the script.
     let mut play: Option<Vec<&str>> = None;
     let mut want_play = false;
+    let mut is_page = true;
     for line in raw.lines() {
         let t = line.trim();
         if t.starts_with("```") {
@@ -913,8 +945,8 @@ pub fn parse_lookups(raw: &str) -> Vec<Lookup> {
                 fence = 0;
                 if let Some(lines) = play.take() {
                     let script = lines.join("\n").trim().to_string();
-                    let lookup = Lookup::Play(script);
-                    if !matches!(&lookup, Lookup::Play(s) if s.is_empty()) && !out.contains(&lookup) && out.len() < MAX_LOOKUPS {
+                    let lookup = if is_page { Lookup::Play(script.clone()) } else { Lookup::Run(script.clone()) };
+                    if !script.is_empty() && !out.contains(&lookup) && out.len() < MAX_LOOKUPS {
                         out.push(lookup);
                     }
                 }
@@ -930,8 +962,9 @@ pub fn parse_lookups(raw: &str) -> Vec<Lookup> {
         if !t.is_empty() && want_play {
             want_play = false; // a PLAY: line not followed by its block
         }
-        if is_play_line(t) {
+        if let Some(page) = block_line(t) {
             want_play = true;
+            is_page = page;
             continue;
         }
         let t = t.trim_start_matches(['-', '*', '>', ' ', '`']).trim_end_matches(['`', '*']);
@@ -1601,6 +1634,17 @@ pub struct RunResult {
 /// Kills a process group when dropped (it's a no-op if it already exited).
 struct KillGroup(u32);
 
+/// Removes a command's scratch folder when the command is done.
+struct ClearDir(std::path::PathBuf);
+
+impl Drop for ClearDir {
+    fn drop(&mut self) {
+        if self.0.components().any(|c| c.as_os_str() == ".consortium") {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+}
+
 impl Drop for KillGroup {
     fn drop(&mut self) {
         let _ = std::process::Command::new("/bin/kill")
@@ -1631,10 +1675,19 @@ pub async fn run_command_for(
     mut on_output: impl FnMut(String),
 ) -> RunResult {
     use tokio::io::AsyncReadExt;
+    if lone_heredoc(&cmd) {
+        on_output(HEREDOC_HINT.to_string());
+        return RunResult { code: Some(2), output: HEREDOC_HINT.into(), timed_out: false };
+    }
+    // Scratch files go in a folder inside the project, cleared when the command ends.
+    let scratch = root.join(".consortium/tmp").join(backup_stamp("run"));
+    let _ = std::fs::create_dir_all(&scratch);
+    let _clear = ClearDir(scratch.clone());
     let child = tokio::process::Command::new("/bin/zsh")
         .arg("-lc")
         .arg(format!("{{ {cmd}\n}} 2>&1"))
         .current_dir(&root)
+        .env("TMPDIR", &scratch)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
@@ -1829,6 +1882,46 @@ mod tests {
         let full: Vec<&str> = snap.lines().filter_map(|l| l.strip_prefix("FILE: ")).collect();
         println!("{} KB, {} files in full; first: {:?}", snap.len() / 1024, full.len(), &full[..full.len().min(5)]);
         println!("pricing in full: {}", full.contains(&"shop/pricing.py"));
+    }
+
+    #[test]
+    fn multi_line_runs() {
+        let reply = "Checking edges.\n\nRUN:\n```sh\npython3 - <<'PY'\nprint(1 + 1)\nPY\n```\n\nRUN: cargo test\n\n```sh\necho not a lookup\n```";
+        let got = parse_lookups(reply);
+        assert_eq!(got, vec![Lookup::Run("python3 - <<'PY'\nprint(1 + 1)\nPY".into()), Lookup::Run("cargo test".into())]);
+        let shown = strip_lookups(reply);
+        assert!(shown.starts_with("Checking edges.") && shown.contains("echo not a lookup"));
+        assert!(!shown.contains("RUN") && !shown.contains("print(1 + 1)"), "{shown}");
+        assert!(lone_heredoc("python3 - << 'PY'"));
+        assert!(lone_heredoc("cat <<EOF > x.txt"));
+        assert!(!lone_heredoc("grep x <<< \"$s\""));
+        assert!(!lone_heredoc("echo 1 << 2"[..9].trim()));
+        assert!(!lone_heredoc("python3 - <<'PY'\nprint(1)\nPY"));
+    }
+
+    #[tokio::test]
+    async fn commands_get_a_scratch_folder_inside_the_project() {
+        let root = std::env::temp_dir().join(format!("consortium-scratch-{}", crate::data::new_id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let r = run_command(root.clone(), "echo $TMPDIR; touch $TMPDIR/x && ls $TMPDIR".into()).await;
+        assert_eq!(r.code, Some(0));
+        assert!(r.output.contains(".consortium/tmp/") && r.output.contains("x"), "{}", r.output);
+        assert!(std::fs::read_dir(root.join(".consortium/tmp")).unwrap().next().is_none(), "scratch left behind");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// cargo test live_multiline_run -- --ignored --nocapture
+    #[tokio::test]
+    #[ignore]
+    async fn live_multiline_run() {
+        let root = std::env::temp_dir();
+        let script = "python3 - <<'PY'\nimport sys\nprint('lines', 2 + 2)\nPY\necho done";
+        let r = run_command(root.clone(), script.into()).await;
+        println!("{:?} {}", r.code, r.output);
+        assert_eq!(r.code, Some(0));
+        assert!(r.output.contains("lines 4") && r.output.contains("done"));
+        let r = run_command(root, "python3 - << 'PY'".into()).await;
+        assert!(r.output.starts_with("Not run"), "{}", r.output);
     }
 
     #[test]

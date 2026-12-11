@@ -1828,9 +1828,10 @@ impl App {
             }
             // A review that still only announces after the reminder: press once for a verdict.
             if l.nudged && !l.pressed && matches!(l.cue, Cue::Critique | Cue::ReviewCode) && conductor::only_announces(&raw) {
+                let push = conductor::press(message.looked.is_empty(), project::detect_check(&folder).as_deref());
                 self.lookups.get_mut(message_id)?.pressed = true;
                 self.running.remove(message_id);
-                return Some(self.carry_on(&chat_id, message_id, &key, raw, Vec::new(), vec![conductor::VERDICT_NOW.into()]));
+                return Some(self.carry_on(&chat_id, message_id, &key, raw, Vec::new(), vec![push]));
             }
             // "I'll check X first" with nothing asked: one reminder to actually ask, or answer.
             if !l.nudged && conductor::only_announces(&raw) {

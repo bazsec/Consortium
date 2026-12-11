@@ -5,6 +5,14 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — #58 multi-line RUN, #59 scratch folder, a better press
+- **#58:** a bare `RUN:` (or `RUN: sh`) line followed by a code block runs the whole block as one script, like PLAY. A one-line command with a heredoc (`python3 - << 'PY'`) isn't run; the model is told to send a script block instead. The prompt shows the block form.
+- **#59:** every command gets `TMPDIR` set to a fresh folder inside the project's `.consortium/tmp`, cleared when it ends, and models are told to stay inside the project and use $TMPDIR. `mktemp -d` now lands inside the project. Not enforced: a command can still name /tmp outright.
+- **Press:** a review that announces twice without having looked at anything used to get "decide now with what you have", so Grok ticked "cargo test passes" without running it. Now, if the project has a check, the press hands it the exact line: "Reply now with exactly this line first: RUN: cargo test, then at most two more RUN lines."
+- Live (Grok, snake review, 4 runs): run 1 (old press) approved having run nothing; run 2 nudged once, then ran tests (and `rm -rf /tmp/snake-review`: #59); run 3 (new press) ran `cargo test` plus two edge-case scripts, then approved; run 4 checked straight away (10 lookups) but my harness's 580 s limit cut it off before its verdict. Grok takes about 2 minutes a turn on this project.
+- Tested: script blocks parse and strip, heredoc refusal, live multi-line Python script, scratch folder created and cleared, press text; 50 pass; app launches.
+- Next: #57 missing DECISIONS block.
+
 ### 2026-12-11 — #52 ambiguous requests
 - Plans now add `ASSUMING: <reading> (not <other reading>)` when a request could fairly be read two ways; reviewers check each against Brett's words and raise `Reads differently:`; the driver must turn an unresolved difference into the QUESTION for Brett (the existing question card).
 - Live (plan and critique only, 3 requests): "add two numbers" → no ASSUMING, small. Durations → two ASSUMING lines (the example `1h 30m` over the literally shorter `1.5h`; whole non-negative ms); Grok agreed. "Clean up my downloads folder" → ASSUMING sort by type (not delete); Grok: "Reads differently… decluttering", stale files and duplicates. The driver merged the readings (sort, flag files 90+ days old, never delete, manifest and --undo), so no question was needed.
