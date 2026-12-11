@@ -845,6 +845,9 @@ pub struct Project {
     /// Commands the human chose to "always allow" ("cargo test").
     #[serde(default)]
     pub allowed: Vec<String>,
+    /// The driver's commit subject for the current request's latest build.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit_message: Option<String>,
     /// Roles the human gave reviewers (participant key → role); others get one by default.
     #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
     pub roles: std::collections::HashMap<String, ReviewRole>,

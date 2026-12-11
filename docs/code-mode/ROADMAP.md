@@ -93,5 +93,5 @@ Status: todo / doing / done. Each item has a one-line test for "done".
 | 47 | Reviewers don't see the driver's PLAY results | done | The latest PLAY logs go to reviewers with the command results, so they can build on the driver's evidence or challenge it |
 | 48 | New projects aren't git repos, so they never get the commit offer; no "changes since last commit" view | done | New projects can start with `git init` (a setting, on by default); the Files tab can show what changed since the last commit |
 | 49 | Reviewers check against the plan, so nobody tries to break it (seventh audit: below-absolute-zero temperatures accepted) | done | A "Breaker" review role (and, for a lone reviewer, a short "try 3 hostile inputs" step): it RUNs or PLAYs edge cases and reports what broke |
-| 50 | Commit messages are the request cut short | todo | The driver ends a build with `COMMIT: <one-line summary>`; the offer uses it |
+| 50 | Commit messages are the request cut short | done | The driver ends a build with `COMMIT: <one-line summary>`; the offer uses it |
 

@@ -978,6 +978,7 @@ impl App {
         let Some(chat) = self.chat_mut(&chat_id) else { return Task::none() };
         chat.project.question = None;
         chat.project.blocked.clear();
+        chat.project.commit_message = None;
         chat.project.quick = false;
         chat.messages.push(ChatMessage {
             id: data::new_id(),
@@ -1545,6 +1546,7 @@ impl App {
         let mut decisions = Vec::new();
         let mut question = None;
         let mut pitched: Option<String> = None;
+        let mut commit_subject: Option<String> = None;
         let mut quick: Option<bool> = None;
         let mut idea_calls: Vec<(usize, data::IdeaStatus, String)> = Vec::new();
         let folder = self
@@ -1573,6 +1575,14 @@ impl App {
                 if matches!(message.stage, Some(Stage::Plan | Stage::Response | Stage::Build | Stage::Fix)) {
                     idea_calls = conductor::idea_verdicts(&raw).1;
                     message.content = conductor::idea_verdicts(&message.content).0;
+                }
+                // The driver's commit subject, kept for the commit offer.
+                if matches!(message.stage, Some(Stage::Build | Stage::Fix)) {
+                    let (rest, subject) = conductor::commit_line(&message.content);
+                    message.content = rest;
+                    if subject.is_some() {
+                        commit_subject = subject;
+                    }
                 }
                 // The driver's sizing: small changes skip the plan review.
                 if message.stage == Some(Stage::Plan) {
@@ -1704,6 +1714,11 @@ impl App {
             && let Some(chat) = self.chat_mut(&chat_id)
         {
             chat.project.quick = q;
+        }
+        if let Some(subject) = commit_subject
+            && let Some(chat) = self.chat_mut(&chat_id)
+        {
+            chat.project.commit_message = Some(subject);
         }
         self.sync_notes(&chat_id);
         if remove {
@@ -3562,10 +3577,11 @@ fn commit_offer(chat: &Chat) -> Option<CommitOffer> {
     if paths.is_empty() || !project::is_git_repo(folder) {
         return None;
     }
-    let mut message: String = request.chars().take(72).collect();
-    if request.chars().count() > 72 {
-        message = format!("{}…", message.trim_end());
-    }
+    let message = match &chat.project.commit_message {
+        Some(subject) => subject.clone(),
+        None if request.chars().count() > 72 => format!("{}…", request.chars().take(72).collect::<String>().trim_end()),
+        None => request,
+    };
     Some(CommitOffer { paths, message })
 }
 

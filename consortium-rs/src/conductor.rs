@@ -500,7 +500,8 @@ fn cue_text(chat: &Chat, cue: Cue, code: &str) -> Option<String> {
                 "(Moderator: the plan is agreed, so now build it. Start with two or three sentences on what this \
                  step builds. {FILE_FORMAT} If the whole plan is too big for one reply, build the next milestone \
                  that runs on its own and keep the reply under about 1,500 lines of code; the human can ask you \
-                 to keep going.{verify} After the files, say in one line how the human can run it (plain words, not a RUN: line), then end with one line: \
+                 to keep going.{verify} After the files, say in one line how the human can run it (plain words, not a RUN: line), then a line \
+                 `COMMIT: <a git commit subject for this change: imperative, under 60 characters>`, then end with one line: \
                  `NEXT: <what's left to build>`, or `NEXT: nothing` once the plan is complete.)",
                 verify = verify_note(chat),
             ),
@@ -551,7 +552,7 @@ fn cue_text(chat: &Chat, cue: Cue, code: &str) -> Option<String> {
         Cue::Fix => with_code(
             format!(
                 "(Moderator: fix what the code reviewers found. For each point, one line: fixed, or not and why. \
-                 Then write the files you change. {FILE_FORMAT}{verify} End with the `NEXT:` line as before.)",
+                 Then write the files you change. {FILE_FORMAT}{verify} End with the `COMMIT:` and `NEXT:` lines as before.)",
                 verify = verify_note(chat),
             ),
             code,
@@ -747,6 +748,27 @@ pub fn parse_response(raw: &str, now: i64) -> (String, Vec<Decision>, Option<Que
 }
 
 /// The driver's plan without its `SIZE:` line, and whether it said small.
+/// The driver's `COMMIT: <subject>` line, taken out of its reply.
+pub fn commit_line(text: &str) -> (String, Option<String>) {
+    let mut subject = None;
+    let mut kept = Vec::new();
+    for line in text.lines() {
+        let bare = line.trim().trim_start_matches(['-', '*', '>', ' ', '`']).trim_end_matches(['`', '*']);
+        let bare = bare.replacen(":**", ":", 1);
+        if subject.is_none()
+            && let Some(rest) = bare.strip_prefix("COMMIT:")
+        {
+            let s = rest.trim().trim_matches(['`', '"', '*', ' ']).trim_end_matches('.').to_string();
+            if !s.is_empty() {
+                subject = Some(s.chars().take(72).collect());
+                continue;
+            }
+        }
+        kept.push(line);
+    }
+    (kept.join("\n").trim_end().to_string(), subject)
+}
+
 pub fn plan_size(text: &str) -> (String, Option<bool>) {
     let mut size = None;
     let mut kept = Vec::new();
@@ -1068,6 +1090,14 @@ mod tests {
         assert_eq!(play_evidence("ChatGPT", &[]), "");
         let e = play_evidence("ChatGPT", &["Script:\n```js\nclick('#a')\n```\nPLAY index.html ->\nLog:\nok".into()]);
         assert!(e.contains("ChatGPT tried the page") && e.contains("click('#a')") && e.contains("Log:\nok"), "{e}");
+    }
+
+    #[test]
+    fn commit_lines() {
+        let (rest, s) = commit_line("Done.\n\nRun it with python3.\n**COMMIT:** `Add a best score saved between visits.`\nNEXT: nothing");
+        assert_eq!(s.as_deref(), Some("Add a best score saved between visits"));
+        assert_eq!(rest, "Done.\n\nRun it with python3.\nNEXT: nothing");
+        assert_eq!(commit_line("No line here").1, None);
     }
 
     #[test]

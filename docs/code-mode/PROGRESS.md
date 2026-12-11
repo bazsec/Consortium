@@ -5,6 +5,12 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — #50 real commit messages
+- Build and Fix replies end with `COMMIT: <imperative subject, under 60 characters>` before NEXT. The app takes the line out of the reply and the commit offer uses it (the request, shortened, is the fallback).
+- Live: asked to fix the audit's absolute-zero bug, the team sized it small, built and reviewed it in 76 s (Grok ran `-5 K C` itself); the driver wrote "COMMIT: Reject temperatures below absolute zero". By hand: −5 K, −300 C, −500 F rejected clearly; −273.15 C → 0 K still works. Committed with the helper; the log now reads "Reject temperatures below absolute zero".
+- Tested: parse and strip the line; 40 pass.
+- Next: release v011, then #11 context for large projects.
+
 ### 2026-12-11 — #49 a reviewer who tries to break it (and why Grok kept stalling)
 - New review role **Breaker**, first in the rotation with two or more reviewers: boundary, empty, huge, wrong-type and impossible values, odd click orders; it must actually RUN or PLAY at least three and report the exact inputs that misbehave. A lone reviewer of a planned build is asked to try at least two such cases too.
 - **Found the cause of Grok's "I'll check…" replies** (#18/#45): its hidden reasoning ends with "Running all edge-case checks in a single zsh command": it thinks it has a native tool and "calls" it, so its reply has only the announcement (stream ends with finish_reason "stop"). Fix: the lookup instructions now say these lines are the only tools, with no function calls or runner of its own, and nothing runs unless the line is in the reply. Before: about half of Grok's reviews stalled. After, 4 runs: 3 ran edge cases at once, 1 after one nudge.
