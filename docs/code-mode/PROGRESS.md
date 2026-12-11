@@ -6,6 +6,12 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — #69 bug fixes come with regression tests
+- For a bug report, the build prompt asks for a regression test per cause, in the project's style, that fails on the old code, and a line saying which test covers which cause; the code review is told a missing or toothless one is a problem.
+- Live, paging project: 2 regression tests added next to the two one-line fixes (5 → 7 tests). Checked by hand: on the old paging.py the suite fails 5 (the 3 originals plus both new ones); with the fix, all pass. 29 s in all, diagnosis included.
+- Tested: the prompts carry the request for bug reports only; 60 pass; app launches.
+- Next: thirteenth audit (#60, #67, #68, #69 since the twelfth).
+
 ### 2026-12-11 — #68 blind diagnosis for bug reports
 - A request that reports something broken (fail, broken, crash, error, doesn't work, wrong output, traceback, …) now starts with a "Finding the cause" step: the first reviewer READs and RUNs on its own, without any plan to see, and answers only `CAUSE:` lines. The driver's plan then has to open with `CAUSE AGREES` or `CAUSE DIFFERS: …`. A disputed cause sends the plan to the full plan review even when it's sized small.
 - This runs before the plan, not inside the critique, because bug fixes are usually sized small and skip the critique (the twelfth audit did).

@@ -270,6 +270,24 @@ pub fn causes(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// For a bug report: the build adds a regression test per cause; the review checks there is one.
+fn regression_note(chat: &Chat, review: bool) -> String {
+    let request = chat.messages.iter().rev().find(|m| matches!(m.author, Author::User)).map(|m| m.content.as_str()).unwrap_or("");
+    if !reports_bug(request) {
+        return String::new();
+    }
+    if review {
+        " This fixes a reported bug: each cause fixed needs a regression test that would have failed on the old \
+         code; a missing or toothless one is a problem to raise."
+            .into()
+    } else {
+        "\n\n(Moderator: this fixes a reported bug. Next to the fix, add a regression test for each cause, in the \
+         project's own test style, that fails on the old code and passes with the fix. Say in one line which test \
+         covers which cause.)"
+            .into()
+    }
+}
+
 /// For the driver's plan: the cause a reviewer found on its own, to agree or differ with.
 fn diagnosis_note(chat: &Chat) -> String {
     let since = chat.messages.iter().rposition(|m| matches!(m.author, Author::User)).unwrap_or(0);
@@ -621,7 +639,7 @@ fn cue_text(chat: &Chat, cue: Cue, code: &str) -> Option<String> {
                  to keep going.{verify} After the files, say in one line how the human can run it (plain words, not a RUN: line), then a line \
                  `COMMIT: <a git commit subject for this change: imperative, under 60 characters>`, then end with one line: \
                  `NEXT: <what's left to build>`, or `NEXT: nothing` once the plan is complete.){tests}",
-                tests = tests_note(chat, false),
+                tests = tests_note(chat, false) + &regression_note(chat, false),
                 verify = verify_note(chat),
             ),
             code,
@@ -656,7 +674,7 @@ fn cue_text(chat: &Chat, cue: Cue, code: &str) -> Option<String> {
                  (an unexplained change, an odd choice) and its answer would change your verdict, don't guess and \
                  don't tell {driver} to \"verify\" it: your whole reply can be one line, `ASK: <question>`, and \
                  {driver}'s answer comes back to you before you decide.)",
-                tests = tests_note(chat, true),
+                tests = tests_note(chat, true) + &regression_note(chat, true),
                 promises = if chat.project.quick {
                     ""
                 } else {
@@ -1423,6 +1441,24 @@ mod tests {
         assert!(reports_bug("the menu doesn't work on mobile"));
         assert!(!reports_bug("Add a double jump and a level timer."));
         assert!(!reports_bug("Build a small todo app in Rust."));
+        {
+            use crate::data::{ChatMessage, Effort, ModelKind, Participant, Provider, Workspace};
+            let me = Participant { provider: Provider::OpenAI, effort: Effort::Low, model_id: "gpt".into(), name: "ChatGPT".into(), kind: ModelKind::Chat, vision: false, enabled: true, color: 0 };
+            let mut chat = Chat::new(vec![me.clone()]);
+            chat.workspace = Workspace::Code;
+            let ask = |t: &str| ChatMessage {
+                id: crate::data::new_id(), author: Author::User, content: t.into(), images: vec![], timestamp: 0, error: false, pending: false,
+                stage: None, files: vec![], looked: vec![], earlier: vec![], shot: None, changes: vec![], undone: false, took_ms: None, tokens: None, cost: None,
+            };
+            chat.messages.push(ask("The tests fail. Fix it."));
+            let build = build_request(&chat, &me, "Brett", "", Cue::Build, &[], "");
+            assert!(build.turns.last().unwrap().text.contains("regression test for each cause"));
+            let review = build_request(&chat, &me, "Brett", "", Cue::ReviewCode, &[], "");
+            assert!(review.turns.last().unwrap().text.contains("needs a regression test"));
+            chat.messages.push(ask("Add a dark mode."));
+            let build = build_request(&chat, &me, "Brett", "", Cue::Build, &[], "");
+            assert!(!build.turns.last().unwrap().text.contains("regression test"));
+        }
         assert_eq!(
             causes("**CAUSE:** paging.py `page`: offset uses number * per_page\n- CAUSE: window doesn't shift back\nnoise"),
             vec!["paging.py `page`: offset uses number * per_page".to_string(), "window doesn't shift back".to_string()]

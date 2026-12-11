@@ -43,7 +43,7 @@ Status: todo / doing / done. Each item has a one-line test for "done".
 | 66 | Tests are written by the same model that writes the code | done | For a new build, a reviewer writes acceptance tests from the plan first; the driver's build must pass them |
 | 67 | A reviewer's checks can leave files in the project (seen: a todos.json in the root from an edge check) | done | Files a review's commands create that the build didn't write are noted and cleaned up after the review |
 | 68 | One model's diagnosis of a bug goes unchecked | done | For a "broken, fix it" request, a reviewer names the cause on its own before seeing the plan; a different cause is raised before code changes |
-| 69 | Bug fixes come without regression tests | todo | Each fixed bug gets a test that fails on the old code (checked like a PROOF), even for small changes |
+| 69 | Bug fixes come without regression tests | done | Each fixed bug gets a test that fails on the old code (checked like a PROOF), even for small changes |
 | 60 | A reviewer's IDEA that names a flaw is lost after approval | done | Offer it as a one-click follow-up fix |
 | 56 | Rust games aren't captured for vision reviewers | todo | A macroquad/Bevy window is captured (e.g. screencapture of its window) and shown like Godot's |
 | 52 | Ambiguities the driver resolves alone (eighth audit: "shortest" vs the example) | done | When the plan states an interpretation, reviewers say if they'd read it differently; a split asks Brett one question |
