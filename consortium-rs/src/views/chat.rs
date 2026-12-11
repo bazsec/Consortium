@@ -234,7 +234,7 @@ fn header<'a>(app: &'a App, chat: &'a Chat, busy: bool, p: Pal) -> Element<'a, M
 
     let workspace = row([(Workspace::Chat, Icon::Chat, "Chat"), (Workspace::Code, Icon::Code, "Code")].map(
         |(w, icon, label)| {
-            let on = chat.workspace == w;
+            let on = app.workspace == w;
             button(
                 row![
                     style::icon(icon, 13.0, if on { p.accent } else { p.muted }),

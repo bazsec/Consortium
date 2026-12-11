@@ -1,6 +1,6 @@
 [package]
 name = "consortium"
-version = "2.0.0"
+version = "3.0.0"
 edition = "2024"
 description = "Multi-model, multi-modal AI group chat powered by Together AI"
 license = "MIT"

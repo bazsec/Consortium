@@ -28,8 +28,9 @@ pub fn view(app: &App, p: Pal) -> Element<'_, Message> {
     .style(style::secondary(p))
     .on_press(Message::NewChat);
 
-    let mut pinned: Vec<&Chat> = app.chats.iter().filter(|c| c.pinned).collect();
-    let mut recent: Vec<&Chat> = app.chats.iter().filter(|c| !c.pinned).collect();
+    let here = app.chats.iter().filter(|c| c.workspace == app.workspace);
+    let mut pinned: Vec<&Chat> = here.clone().filter(|c| c.pinned).collect();
+    let mut recent: Vec<&Chat> = here.filter(|c| !c.pinned).collect();
     pinned.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
     recent.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
 
@@ -134,9 +135,6 @@ fn chat_row<'a>(app: &'a App, chat: &'a Chat, p: Pal) -> Element<'a, Message> {
     let mut line = row![].spacing(6).align_y(Alignment::Center);
     if busy {
         line = line.push(container(text("")).width(7).height(7).style(style::dot(p.accent)));
-    }
-    if chat.workspace == crate::data::Workspace::Code {
-        line = line.push(style::icon(Icon::Code, 12.0, if selected { p.accent } else { p.faint }));
     }
     line = line.push(
         text(truncate(&chat.title, if selected { 21 } else { 26 }))

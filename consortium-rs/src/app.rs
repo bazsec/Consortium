@@ -139,6 +139,8 @@ pub struct App {
 
     pub chats: Vec<Chat>,
     pub current: Option<String>,
+    /// Chat or Code: each has its own list of chats.
+    pub workspace: Workspace,
 
     /// Every chat/image model listed by the connected providers.
     pub models: Vec<ModelInfo>,
@@ -263,6 +265,7 @@ impl App {
         let mut app = Self {
             bio_editor: text_editor::Content::with_text(&settings.user_bio),
             current: chats.first().map(|c| c.id.clone()),
+            workspace: chats.first().map(|c| c.workspace).unwrap_or_default(),
             store,
             settings,
             onboarding,
@@ -608,13 +611,15 @@ impl App {
 
     fn new_chat(&mut self) {
         // Reuse an empty chat instead of piling them up.
-        if let Some(empty) = self.chats.iter().find(|c| c.messages.is_empty()) {
+        let workspace = self.workspace;
+        if let Some(empty) = self.chats.iter().find(|c| c.messages.is_empty() && c.workspace == workspace) {
             self.current = Some(empty.id.clone());
             self.render_current();
             return;
         }
         let participants = self.default_participants();
-        let chat = Chat::new(participants);
+        let mut chat = Chat::new(participants);
+        chat.workspace = workspace;
         self.current = Some(chat.id.clone());
         self.store.save_chat(&chat);
         self.chats.insert(0, chat);
@@ -1203,6 +1208,9 @@ impl App {
             }
             Message::SelectChat(id) => {
                 if self.current.as_ref() != Some(&id) {
+                    if let Some(c) = self.chats.iter().find(|c| c.id == id) {
+                        self.workspace = c.workspace;
+                    }
                     self.current = Some(id);
                     self.render_current();
                     self.attachments.clear();
@@ -1223,7 +1231,9 @@ impl App {
                     self.store.delete_chat(&chat);
                 }
                 if self.current.as_ref() == Some(&id) {
-                    self.current = self.chats.first().map(|c| c.id.clone());
+                    let workspace = self.workspace;
+                    self.current =
+                        self.chats.iter().find(|c| c.workspace == workspace).map(|c| c.id.clone());
                     if self.current.is_none() {
                         self.new_chat();
                     }
@@ -1296,12 +1306,22 @@ impl App {
                 Task::none()
             }
             Message::SetWorkspace(workspace) => {
-                let Some(id) = self.current.clone() else { return Task::none() };
-                let Some(c) = self.chat_mut(&id) else { return Task::none() };
-                c.workspace = workspace;
-                let needs_folder = workspace == Workspace::Code && c.project.folder.is_none();
-                self.save_chat(&id);
-                if needs_folder { self.handle(Message::PickFolder) } else { Task::none() }
+                if self.workspace == workspace || self.onboarding.is_some() {
+                    return Task::none();
+                }
+                // Each side keeps its own chats: go back to the latest one there,
+                // or start a fresh one.
+                self.workspace = workspace;
+                self.attachments.clear();
+                self.preview = None;
+                match self.chats.iter().filter(|c| c.workspace == workspace).max_by_key(|c| c.updated_at) {
+                    Some(c) => {
+                        self.current = Some(c.id.clone());
+                        self.render_current();
+                    }
+                    None => self.new_chat(),
+                }
+                Task::batch([operation::snap_to_end(MESSAGES_SCROLL), operation::focus(COMPOSER)])
             }
             Message::PickFolder => Task::perform(
                 async {
