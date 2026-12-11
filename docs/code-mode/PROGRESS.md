@@ -5,6 +5,9 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — pushed
+- Brett OK'd pushing on my own judgment. Pushed everything since v004 to main as 68cdbeb (diff scanned for keys first). Releases still need his yes.
+
 ### 2026-12-11 — #27 show what a pending reply is doing
 - Pending replies now say what they're doing: Thinking, Writing, Running `cmd`, or Waiting for your OK. Elapsed time appears after 5 s ("Running node --test · 12s", "· 2m 15s").
 - In Code mode the header's Live pill names the step: Planning, Reviewing the plan, Settling the plan, Building, Reviewing the code, Fixing.
