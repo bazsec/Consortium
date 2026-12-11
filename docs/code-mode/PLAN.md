@@ -1,12 +1,14 @@
-# Plan: #70 Runaway review rounds
+# Plan: #71 Differential check for "behaviour must not change"
 
 ## Goal
-A review round that runs on (thirteenth audit: ~34k characters for a short final answer) is cut off and pressed for the verdict, instead of costing a minute and thousands of tokens.
+For a refactor that must keep behaviour, the app runs the old and the new code on the same inputs and shows any difference: mechanical proof from outside the model that did the refactor.
 
 ## Approach
-- Measure first: run a few planned (not quick) code reviews with ROUNDS=1 and see what the long rounds hold (pasted file contents? repeated text? hidden reasoning leaking?).
-- Then a guard: if a review or critique round passes a size limit (e.g. 12k characters) with no lookup asked and no verdict, the app stops the stream and asks for the verdict now (VERDICT_NOW).
+- Detect the request ("behaviour must not change", "without changing behaviour", "refactor", "pull … into", "clean up").
+- In the code review, the reviewer writes a `COMPARE:` script: a short program that calls the changed code on many inputs (including odd ones) and prints one line per input.
+- The app makes a copy of the project as it was before the build (from git HEAD, `git worktree`-free: `git archive HEAD | tar -x` into .consortium/tmp/before), runs the script in both folders, and diffs the outputs.
+- The reviewer sees the diff before its verdict: identical output, or the lines that differ.
 
 ## Tests
-- Unit: the runaway check.
-- Live: the refactor project's full flow with ROUNDS=1.
+- Unit: request detection; COMPARE parsing; diffing two outputs.
+- Live: the refactor project with a planted behaviour change in the build.

@@ -44,7 +44,7 @@ Status: todo / doing / done. Each item has a one-line test for "done".
 | 67 | A reviewer's checks can leave files in the project (seen: a todos.json in the root from an edge check) | done | Files a review's commands create that the build didn't write are noted and cleaned up after the review |
 | 68 | One model's diagnosis of a bug goes unchecked | done | For a "broken, fix it" request, a reviewer names the cause on its own before seeing the plan; a different cause is raised before code changes |
 | 69 | Bug fixes come without regression tests | done | Each fixed bug gets a test that fails on the old code (checked like a PROOF), even for small changes |
-| 70 | A review round can run to ~30k characters (thirteenth audit) for a short final answer | todo | Find what it was (ROUNDS=1 logging); cut off a runaway round and press for the verdict |
+| 70 | A review round can run to ~30k characters (thirteenth audit) for a short final answer | done (bounded by the 8k-token review cap; not reproduced) | Find what it was (ROUNDS=1 logging); cut off a runaway round and press for the verdict |
 | 71 | "Behaviour must not change" is checked only by tests | todo | Differential check: old and new code run on a reviewer's generated inputs; any difference is shown |
 | 60 | A reviewer's IDEA that names a flaw is lost after approval | done | Offer it as a one-click follow-up fix |
 | 56 | Rust games aren't captured for vision reviewers | done (macroquad; Bevy not yet) | A macroquad/Bevy window is captured (e.g. screencapture of its window) and shown like Godot's |

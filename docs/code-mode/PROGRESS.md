@@ -6,6 +6,10 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — #70 long review rounds: bounded, not runaway
+- Reran the thirteenth audit's refactor from its first commit with per-round logging (ROUNDS=1): Grok's code review was 4 short rounds (95, 918, 55, 514 characters; 18 s). The 34k characters seen before match the review's 8,000-token cap (about 32k characters), so it was one round running to the cap (most likely a long edge-case script), which the cap already bounds. No guard added; the logging stays for the next time.
+- Next: #71 differential check for refactors.
+
 ### 2026-12-11 — #56 Rust games are captured for reviewers that can see
 - macOS can't capture another app's window without Screen Recording permission, so games save their own screen, as Godot does with --write-movie: the stack note asks a macroquad game to check CONSORTIUM_SHOT, and after its 60th frame call `get_screen_data().export_png(path)` and exit. When the code has the hook, the app runs `cargo run` (sandboxed, up to 3 minutes for a compile) with the variable set, and the picture goes to the vision reviewers with a note in the Godot style. The window shows briefly while it runs.
 - Proved by hand on the ninth audit's snake first (clean 624×554 capture), then live: ChatGPT built a new macroquad paddle game, added the hook unprompted beyond the stack note, and the capture shows the title, score, ball and paddle as built. 106 s for the game.
