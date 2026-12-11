@@ -147,6 +147,57 @@ pub fn parse_files(raw: &str) -> (String, Vec<FileBlock>, Vec<String>) {
     (prose, files, cut)
 }
 
+/// A reply that's still streaming, with its file blocks shown as one line each
+/// ("Writing index.html… 40 lines so far") instead of raw code.
+pub fn compact_stream(raw: &str) -> String {
+    let lines: Vec<&str> = raw.lines().collect();
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < lines.len() {
+        let Some((path, edit)) = file_header(lines[i]) else {
+            out.push(lines[i].to_string());
+            i += 1;
+            continue;
+        };
+        let Some(open) = (i + 1..lines.len().min(i + 4)).find(|&j| lines[j].trim_start().starts_with("```")) else {
+            if i + 3 >= lines.len() {
+                // The header just arrived; its code block hasn't started yet.
+                out.push(format!("*Writing `{path}`…*"));
+                break;
+            }
+            out.push(lines[i].to_string());
+            i += 1;
+            continue;
+        };
+        let fence = lines[open].trim_start().chars().take_while(|c| *c == '`').count();
+        let close = (open + 1..lines.len()).find(|&j| {
+            let t = lines[j].trim();
+            t.len() >= fence && t.chars().all(|c| c == '`')
+        });
+        match close {
+            Some(close) => {
+                let n = close - open - 1;
+                out.push(if edit {
+                    format!("*✓ Edited `{path}`*")
+                } else {
+                    format!("*✓ Wrote `{path}` ({n} line{})*", if n == 1 { "" } else { "s" })
+                });
+                i = close + 1;
+            }
+            None => {
+                let n = lines.len() - open - 1;
+                out.push(if edit {
+                    format!("*Editing `{path}`…*")
+                } else {
+                    format!("*Writing `{path}`… {n} line{} so far*", if n == 1 { "" } else { "s" })
+                });
+                break;
+            }
+        }
+    }
+    out.join("\n")
+}
+
 /// A safe relative path inside the project, or None.
 fn safe_rel(rel: &str) -> Option<std::path::PathBuf> {
     let rel = rel.trim().trim_start_matches("./");
@@ -1375,6 +1426,17 @@ mod tests {
         let (label, result) = play(root.clone(), std::env::var("SCRIPT").expect("SCRIPT")).await;
         println!("{label}\n{result}");
         assert!(std::fs::read_dir(root.join(".consortium/play")).unwrap().next().is_none(), "test page left behind");
+    }
+
+    #[test]
+    fn compacts_streaming_files() {
+        let raw = "Here's the change.\n\nFILE: index.html\n```html\n<p>a</p>\n<p>b</p>\n```\n\nEDIT: app.js\n````\n<<<<<<< SEARCH\nx\n=======\ny\n>>>>>>> REPLACE\n````\n\nFILE: style.css\n```css\nbody {}\n";
+        assert_eq!(
+            compact_stream(raw),
+            "Here's the change.\n\n*✓ Wrote `index.html` (2 lines)*\n\n*✓ Edited `app.js`*\n\n*Writing `style.css`… 1 line so far*"
+        );
+        assert_eq!(compact_stream("Plan first.\n\nFILE: a.js"), "Plan first.\n\n*Writing `a.js`…*");
+        assert_eq!(compact_stream("No files here."), "No files here.");
     }
 
     #[test]

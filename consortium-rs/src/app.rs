@@ -788,6 +788,18 @@ impl App {
 
     fn update_rendered(&mut self, message_id: &str, raw: &str) {
         let conductor::Shown::Text(shown) = conductor::display_text(raw) else { return };
+        // A build still streaming shows each file as one line, not its code.
+        let writing = self.find_message_ref(message_id).is_some_and(|m| {
+            m.pending && matches!(m.stage, Some(Stage::Build | Stage::Fix))
+        });
+        if writing {
+            let compact = project::compact_stream(&project::strip_lookups(&shown));
+            self.rendered.insert(
+                message_id.to_string(),
+                Rendered { content: markdown::Content::parse(&compact), consumed: usize::MAX },
+            );
+            return;
+        }
         match self.rendered.get_mut(message_id) {
             Some(r) if shown.len() >= r.consumed && shown.is_char_boundary(r.consumed) => {
                 r.content.push_str(&shown[r.consumed..]);
@@ -1439,6 +1451,10 @@ impl App {
         .abortable();
         self.running.insert(message_id, (chat_id.to_string(), handle));
         task
+    }
+
+    fn find_message_ref(&self, message_id: &str) -> Option<&ChatMessage> {
+        self.chats.iter().flat_map(|c| c.messages.iter()).find(|m| m.id == message_id)
     }
 
     fn find_message(&mut self, message_id: &str) -> Option<(String, &mut ChatMessage)> {

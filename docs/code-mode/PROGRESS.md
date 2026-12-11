@@ -5,6 +5,12 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — #19 compact streaming builds
+- While a Build or Fix reply streams, each finished file shows as "✓ Wrote `index.html` (40 lines)" or "✓ Edited `app.js`", and the one in progress as "Writing `style.css`… 12 lines so far". The prose around them streams as before; lookup lines are hidden. When the reply finishes, the usual written-files list takes over.
+- Closed #9: the notes files from #31 (PLAN, PROGRESS, PROJECT) cover it.
+- Tested: unit test for complete, edit, in-progress and header-only blocks; 37 pass; app launches. Not seen on screen.
+- Next: #10, git commits per milestone.
+
 ### 2026-12-11 — #47 reviewers see the driver's browser checks
 - Each reply's PLAY scripts and reports are kept; the code review of a build gets that build's latest two (script plus log) next to the command results, framed as the driver's own check: build on it, or challenge it.
 - Live: given a misleading driver check (it set localStorage by hand under the wrong key and logged "Persistence works"), Grok spotted it at once: "used the wrong storage key and logged a hardcoded success line". It then only announced twice and, when pressed, approved; the code itself was right.
