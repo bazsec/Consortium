@@ -65,3 +65,15 @@ Status: todo / doing / done. Each item has a one-line test for "done".
 | 16 | Votes on risky changes; second opinion before destructive actions | todo | Deleting files needs a reviewer's agreement |
 | 17 | Polish pass on every Code mode screen | todo | Screens checked visually in light and dark mode |
 | 25 | Bake-off: two drivers build the same milestone; reviewers pick the better one | todo | One click runs two drivers side by side and the reviewers' pick is kept |
+
+## Found in audit (2026-12-11, third)
+
+| # | Item | Status | Done when |
+|---|------|--------|-----------|
+| 32 | The plan is written without reading the code (planning gets only the file list) | todo | For existing projects, planning and plan review see the notes plus the code (or the most relevant files when it's large), and the driver is told to READ before planning |
+| 33 | A small fix gets the full plan → review → build → review ceremony (~2.5 min vs seconds in Claude Code) | todo | The driver sizes the request; small ones skip plan review and go straight to build, with code review after |
+| 34 | When the driver can't get the check passing in 3 tries, it just reports failure | todo | A reviewer takes the wheel for one fix attempt (a different model sees it fresh) |
+| 35 | The driver is picked by hand, with no record of who does well | todo | A per-project scoreboard (builds approved first time, blocks, check passes) and a suggested driver |
+| 36 | Hard parts get one model's attempt | todo | "Two drafts": two models write the same piece; tests and reviewers pick one |
+| 37 | No sense of time or cost per step | todo | Each step shows how long it took and roughly what it cost |
+

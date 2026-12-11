@@ -1,30 +1,32 @@
 # Audit: Code mode vs Codex and Claude Code
 
-Last audit: 2026-12-11 (second), after roadmap #6, #20–#22, #7.
+Last audit: 2026-12-11 (third), after #8, #26, #27, #29, #30, #31.
 
-Method: a headless run of the whole pipeline against real models on a new sample project (`live_full_flow`): "a small snake game for the browser, logic in snake.js as pure functions, tests with node:test". ChatGPT drove, Grok reviewed. The in-app UI still couldn't be driven (no screen control over Remote Control), so layout is unverified.
+Method: the whole pipeline run live (`live_full_flow`) on an **existing** Python project: a to-do CLI with an off-by-one bug, plus a feature request (due dates with overdue marks). ChatGPT drove, Grok reviewed. I then used the result by hand. The app window still can't be checked over Remote Control.
 
 ## What happened
-- Plan in 9 s. Grok raised 3 real problems (food spawning on the snake, ES module loading over file://, dropped key presses). ChatGPT adopted all 3.
-- Build in ~80 s: 3 files, then it ran `node --test` itself (passed) before finishing.
-- Grok's code review approved, but took ~2.5 minutes.
-- Whole flow ~4 minutes, ~12 K characters of output.
+- Plan in 7 s, Grok approved it, build ~85 s, code review approved after running the tests itself. ~2.5 minutes total.
+- The bug fix and due dates both work by hand; the overdue mark is computed at list time, invalid dates are rejected, and tests cover the edge cases.
+- The driver wrote notes/PLAN, PROGRESS and PROJECT alongside the code.
+- **But the plan was written without reading the code**: planning only gets the file list. It worked because the request was precise.
 
 ## Worse
-- **Waiting is opaque.** A 2.5-minute review shows only a typing indicator. Claude Code shows what it's doing and for how long (#27, #12).
-- **Earlier rounds of a reply vanish** once it looks things up and carries on (#26).
-- **Can't run what was built** from the app (#29). Codex and Claude Code can at least launch it in a terminal.
-- **No git** (#10). **Blunt context** (#23, #11).
+- **Small changes are slow** (#33). Claude Code or Codex would fix this bug in well under a minute. Here every request gets a plan review and a code review.
+- **Planning is blind to the code** (#32).
 - **Long tasks still need a click per milestone** (#13).
+- **No git** (#10), **blunt context** (#23, #11).
+- **Unverified UI**: none of the cards, panels or buttons added today has been seen on screen.
 
 ## Equal
-- Reads, searches, edits parts of files, runs commands with approval, streams output, shows diffs, undoes steps.
-- Edits → runs tests → fixes in one reply.
+- Reads, searches, edits parts of files, runs tests and fixes failures, asks before running commands, streams output, shows diffs, undoes steps, runs the project.
+- Keeps project notes (like CLAUDE.md / AGENTS.md, but kept up to date by the team every step, plus a plan checklist and progress log).
 
 ## Better
-- The review caught design problems before any code was written (module loading over file://, key-press queueing) that a single model shipped without in earlier tests.
-- Reviewers see the code *and* the latest test output.
-- Decisions are logged with who suggested them.
+- A second model checks the plan and the code, can run the tests itself, and can block.
+- Reviewers pitch ideas; the driver decides; everything is logged with who suggested it.
+- Decisions and ideas are written into the project as files, so they survive across sessions and tools.
 
-## Not a gap after all
-- The audit script showed "0 decisions" for the response, but that was the test reading text after the decision block had been stripped. The app parses the raw reply, so decisions are logged.
+## Multi-model ideas added
+- **A reviewer takes the wheel** when the driver is stuck (#34).
+- **Scoreboard and suggested driver** from each model's track record (#35).
+- **Two drafts** for hard parts, picked by tests and reviewers (#36).

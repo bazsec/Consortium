@@ -5,6 +5,11 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — Audit (third)
+- Live run on an existing Python project (fix a bug, add due dates). Works end to end; checked by hand. See AUDIT.md.
+- Added #32–#37. Biggest gaps: small changes are slow (#33), and planning doesn't read the code (#32).
+- Next: #32, let planning see the code.
+
 ### 2026-12-11 — #29 Run button
 - The project panel has a **▶ Run** button; its tooltip says what it will do. Web pages open in the default browser (index.html, public/, src/, web/, or any .html). Other projects start in the Terminal tab with live output: `npm run dev` / `npm start` (installing first if node_modules is missing), `cargo run`, `godot --path .`, `go run .`, `python3 main.py`/`app.py`/`game.py`.
 - Human runs have no time limit (dev servers keep going), run in their own process group, and become **■ Stop** while running. Running again replaces the last run. They're separate from the chat's Stop, so stopping the models doesn't kill your server.

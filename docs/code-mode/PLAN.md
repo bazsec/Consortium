@@ -1,10 +1,16 @@
-# Plan: Audit (third)
+# Plan: #32 Planning sees the code
 
 ## Goal
-An honest, current comparison with Codex and Claude Code after #8, #26, #27, #29, #30 and #31, with every gap added to ROADMAP.
+In an existing project, the plan is based on the actual code, not just file names.
 
 ## Approach
-- Run the whole pipeline live on a sample project that's harder than the snake game: an existing project with a bug to fix and a feature to add (closer to everyday work than a fresh build).
-- Note what works, what's slow, what's clumsy.
-- Compare with what Codex and Claude Code offer today.
-- Invent at least two features only a multi-model app can have.
+- Plan and Critique cues get the code snapshot too, when the project already has files (the same budget as building).
+- The driver is told: if the snapshot leaves out files that matter, READ them before planning.
+- Fresh projects (no files yet) are unchanged.
+
+## Files
+- `consortium-rs/src/app.rs` — snapshot for Plan/Critique turns.
+- `consortium-rs/src/conductor.rs` — prompts.
+
+## Tests
+- Live: plan for the to-do project names the real function (`complete`) and the off-by-one.
