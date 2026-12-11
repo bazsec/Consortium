@@ -1015,7 +1015,7 @@ impl App {
             earlier: Vec::new(),
             shot: None,
             changes: Vec::new(),
-            undone: false, took_ms: None,
+            undone: false, took_ms: None, tokens: None, cost: None,
         });
         let responders: Vec<(String, ModelKind)> = conductor::responders(chat, &text)
             .into_iter()
@@ -1360,7 +1360,7 @@ impl App {
             earlier: Vec::new(),
             shot: None,
             changes: Vec::new(),
-            undone: false, took_ms: None,
+            undone: false, took_ms: None, tokens: None, cost: None,
         });
         Some(id)
     }
@@ -1585,11 +1585,18 @@ impl App {
             .get(message_id)
             .and_then(|(c, _)| self.chats.iter().find(|x| &x.id == c))
             .is_none_or(|c| c.project.quick || c.project.folder.is_none());
+        let prices: Option<(f64, f64)> = self.find_message(message_id).and_then(|(_, m)| match &m.author {
+            Author::Model { provider, model_id, .. } => Some((*provider, model_id.clone())),
+            Author::User => None,
+        }).and_then(|(provider, id)| {
+            self.models.iter().find(|m| m.provider == provider && m.id == id).and_then(|m| m.price_in.zip(m.price_out))
+        });
         let Some((chat_id, message)) = self.find_message(message_id) else { return Task::none() };
         message.pending = false;
         if message.timestamp > 0 && message.author != Author::User {
             message.took_ms = Some((data::now() - message.timestamp).max(0) as u64);
         }
+        message.cost = message.tokens.zip(prices).map(|(t, (i, o))| data::cost_of(t, i, o));
         let remove = match error {
             Some(e) => {
                 message.error = true;
@@ -2696,7 +2703,7 @@ impl App {
             earlier: Vec::new(),
             shot: None,
             changes: Vec::new(),
-            undone: false, took_ms: None,
+            undone: false, took_ms: None, tokens: None, cost: None,
                 });
                 self.save_chat(&id);
                 Task::batch([self.scroll_end(), self.begin_step(&id, Step::Settling)])
@@ -2990,7 +2997,7 @@ impl App {
                     earlier: Vec::new(),
                     shot: None,
                     changes: Vec::new(),
-                    undone: false, took_ms: None,
+                    undone: false, took_ms: None, tokens: None, cost: None,
                 });
                 self.save_chat(&id);
                 self.refresh_files();
@@ -3226,6 +3233,15 @@ impl App {
                     }
                     if is_current {
                         self.update_rendered(&message_id, &raw);
+                    }
+                    Task::none()
+                }
+                StreamEvent::Usage(input, output) => {
+                    // A reply with lookups streams several rounds; they add up.
+                    if let Some((_, message)) = self.find_message(&message_id) {
+                        let t = message.tokens.get_or_insert([0, 0]);
+                        t[0] += input;
+                        t[1] += output;
                     }
                     Task::none()
                 }
@@ -3767,7 +3783,7 @@ fn user_note(text: String) -> ChatMessage {
         earlier: Vec::new(),
         shot: None,
         changes: Vec::new(),
-        undone: false, took_ms: None,
+        undone: false, took_ms: None, tokens: None, cost: None,
     }
 }
 

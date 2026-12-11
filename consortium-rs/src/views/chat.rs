@@ -465,7 +465,14 @@ fn message_view<'a>(app: &'a App, chat: &'a Chat, m: &'a ChatMessage, p: Pal) ->
                 );
                 // How long this step took.
                 if let Some(ms) = m.took_ms.filter(|_| !m.pending) {
-                    meta = meta.push(text(crate::data::short_duration(ms)).size(11.5).color(p.faint));
+                    let mut line = crate::data::short_duration(ms);
+                    if let Some(t) = m.tokens {
+                        line.push_str(&format!(" · {}", crate::data::short_tokens(t[0] + t[1])));
+                    }
+                    if let Some(c) = m.cost {
+                        line.push_str(&format!(" · {}", crate::data::short_cost(c)));
+                    }
+                    meta = meta.push(text(line).size(11.5).color(p.faint));
                 }
             }
             meta = meta.push(text(truncate(model_id, 48)).size(11.5).color(p.faint)).push(space::horizontal());

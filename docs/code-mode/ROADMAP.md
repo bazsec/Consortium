@@ -34,7 +34,7 @@ Status: todo / doing / done. Each item has a one-line test for "done".
 | 57 | The driver's response sometimes leaves out the DECISIONS block, so adopted/kept points aren't recorded | done | A response with no block gets one reminder; the decisions list fills in |
 | 58 | RUN is one line, so multi-line scripts (heredocs) silently lose their body (ninth audit: most of a 7-minute review) | done | `RUN:` followed by a ```sh block runs the whole script; a heredoc on one RUN line gets a clear error |
 | 59 | Commands can write outside the project (ninth audit: copied to /tmp) | done (write sandbox) | Commands get a project scratch folder ($TMPDIR inside .consortium) and are told to stay in the project |
-| 37 | No sense of time or cost per step | partly (time per step shown; cost not yet) | Each step shows how long it took and roughly what it cost |
+| 37 | No sense of time or cost per step | done (time, tokens; cost where prices are known) | Each step shows how long it took and roughly what it cost |
 | 61 | Code mode is 3–5× slower than Claude Code or Codex (tenth audit: 11 minutes) | done (960 s → 203 s on the audit task) | Measure where time goes per step; cut the biggest (e.g. reviewer effort level, skipping the plan critique for medium changes, parallel reviewers) |
 | 62 | Game tests write save files outside the project (Godot user://) | done | Tests are told to use a test-only save path; the Godot check runs with a project-local user data dir |
 | 63 | A reviewer that finds a bug doesn't prove it | done | A blocking reviewer adds a failing test (red); the fix must make it pass (green) |

@@ -611,6 +611,31 @@ pub struct ChatMessage {
     /// How long the reply took, from its start to its end (milliseconds).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub took_ms: Option<u64>,
+    /// Tokens in and out over all the reply's rounds, when the provider reported them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<[u64; 2]>,
+    /// Rough cost in US dollars, when the model's prices are known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost: Option<f64>,
+}
+
+/// "850 tokens", "14k tokens", "1.2M tokens".
+pub fn short_tokens(n: u64) -> String {
+    match n {
+        0..1000 => format!("{n} tokens"),
+        1000..1_000_000 => format!("{}k tokens", (n + 500) / 1000),
+        _ => format!("{:.1}M tokens", n as f64 / 1e6),
+    }
+}
+
+/// "$0.012", "<$0.001".
+pub fn short_cost(usd: f64) -> String {
+    if usd < 0.001 { "<$0.001".into() } else if usd < 1.0 { format!("${usd:.3}") } else { format!("${usd:.2}") }
+}
+
+/// What tokens cost at per-million prices.
+pub fn cost_of(tokens: [u64; 2], price_in: f64, price_out: f64) -> f64 {
+    (tokens[0] as f64 * price_in + tokens[1] as f64 * price_out) / 1e6
 }
 
 /// A step's length for the chat: "8s", "2m 10s", "1h 4m".
@@ -1165,6 +1190,15 @@ mod durations {
     #[test]
     fn grok_takes_an_effort() {
         assert!(super::supports_effort(super::Provider::Xai, super::ModelKind::Chat, "grok-4.7"));
+    }
+
+    #[test]
+    fn formats_tokens_and_cost() {
+        assert_eq!(super::short_tokens(850), "850 tokens");
+        assert_eq!(super::short_tokens(14_300), "14k tokens");
+        assert_eq!(super::short_tokens(1_250_000), "1.2M tokens");
+        assert_eq!(super::short_cost(super::cost_of([10_000, 2_000], 0.5, 1.5)), "$0.008");
+        assert_eq!(super::short_cost(0.0002), "<$0.001");
     }
 
     #[test]

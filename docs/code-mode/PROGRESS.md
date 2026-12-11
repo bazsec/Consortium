@@ -6,6 +6,12 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — #37 tokens and cost per step
+- Every streamed reply now reports its tokens in and out (OpenAI-style providers are asked for `stream_options.include_usage`; Anthropic's come from message_start/message_delta, cached input included). A reply's rounds (lookups) add up. Each step's line reads e.g. "Review · 22s · 14k tokens · $0.008". Cost shows only where the model list has prices (Together today); the others show tokens.
+- Live: OpenAI, xAI, Gemini and Together all returned usage and none rejected the new option. Anthropic has no key here, so only its unit test covers it.
+- Tested: usage parsing (Anthropic with cache, OpenAI-style final chunk), token/cost formats; 56 pass; app launches. Not seen on screen.
+- Next: #65 keep a reviewer's passing edge checks as tests.
+
 ### 2026-12-11 — #59 models' commands can't write outside the project
 - Every command a model runs (RUN, the checks, PROOFs) now runs under macOS `sandbox-exec`: it can read anything but write only inside the project, the per-user system temp folders, and the toolchains' caches (~/.cargo, ~/.rustup, ~/.npm, ~/.cache, ~/Library/Caches). Paths go in as profile parameters, never spliced in. A refused write gets a hint in the result: only inside the project; use $TMPDIR.
 - Found while testing: zsh puts here-document temp files in TMPPREFIX (/tmp/zsh), not TMPDIR, so the sandbox broke heredocs; TMPPREFIX now points at the scratch folder too.

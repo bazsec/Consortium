@@ -317,6 +317,8 @@ pub struct ChatRequest {
 #[derive(Debug, Clone)]
 pub enum StreamEvent {
     Delta(String),
+    /// Tokens in and out for the whole reply, sent just before Done when the provider reports them.
+    Usage(u64, u64),
     Done,
     Failed(String),
 }
@@ -361,6 +363,8 @@ fn openai_body(provider: Provider, model: &str, req: &ChatRequest) -> Value {
         };
         body["reasoning_effort"] = json!(value);
     }
+    // Ask for token counts at the end of the stream.
+    body["stream_options"] = json!({ "include_usage": true });
     if provider == Provider::OpenAI {
         // Reasoning models spend part of this budget thinking.
         body["max_completion_tokens"] = json!(req.max_tokens.map_or(8192, |t| t.max(2000)));
@@ -442,6 +446,15 @@ pub fn stream_chat(provider: Provider, key: String, model: String, req: ChatRequ
 
         let mut bytes = resp.bytes_stream();
         let mut buffer: Vec<u8> = Vec::new();
+        let mut usage = (0u64, 0u64);
+        macro_rules! done {
+            () => {{
+                if usage != (0, 0) {
+                    let _ = tx.send(StreamEvent::Usage(usage.0, usage.1)).await;
+                }
+                let _ = tx.send(StreamEvent::Done).await;
+            }};
+        }
         while let Some(chunk) = bytes.next().await {
             let chunk = match chunk {
                 Ok(c) => c,
@@ -457,10 +470,11 @@ pub fn stream_chat(provider: Provider, key: String, model: String, req: ChatRequ
                 let Some(data) = line.trim().strip_prefix("data:") else { continue };
                 let data = data.trim();
                 if data == "[DONE]" {
-                    let _ = tx.send(StreamEvent::Done).await;
+                    done!();
                     return;
                 }
                 let Ok(event) = serde_json::from_str::<Value>(data) else { continue };
+                read_usage(provider, &event, &mut usage);
                 if let Some(err) = event.get("error").filter(|e| !e.is_null()) {
                     let msg = err
                         .get("message")
@@ -484,7 +498,7 @@ pub fn stream_chat(provider: Provider, key: String, model: String, req: ChatRequ
                             None
                         }
                         Some("message_stop") => {
-                            let _ = tx.send(StreamEvent::Done).await;
+                            done!();
                             return;
                         }
                         _ => None,
@@ -517,8 +531,27 @@ pub fn stream_chat(provider: Provider, key: String, model: String, req: ChatRequ
                 }
             }
         }
-        let _ = tx.send(StreamEvent::Done).await;
+        done!();
     })
+}
+
+/// Picks token counts out of a stream event; keeps the largest seen, since some providers repeat
+/// running totals. Anthropic: input at message_start (cached input included), output at message_delta.
+/// OpenAI-style: a final `usage` object.
+fn read_usage(provider: Provider, event: &Value, usage: &mut (u64, u64)) {
+    let n = |p: &str| event.pointer(p).and_then(Value::as_u64).unwrap_or(0);
+    let (input, output) = if provider == Provider::Anthropic {
+        (
+            n("/message/usage/input_tokens")
+                + n("/message/usage/cache_creation_input_tokens")
+                + n("/message/usage/cache_read_input_tokens"),
+            n("/usage/output_tokens").max(n("/message/usage/output_tokens")),
+        )
+    } else {
+        (n("/usage/prompt_tokens"), n("/usage/completion_tokens"))
+    };
+    usage.0 = usage.0.max(input);
+    usage.1 = usage.1.max(output);
 }
 
 /// A single short completion (used for chat titles).
@@ -533,6 +566,7 @@ pub async fn complete(provider: Provider, key: String, model: String, req: ChatR
                     break;
                 }
             }
+            StreamEvent::Usage(..) => {}
             StreamEvent::Done => break,
             StreamEvent::Failed(e) => return Err(e),
         }
@@ -641,5 +675,65 @@ mod live_images {
             }
         });
         futures::future::join_all(runs).await;
+    }
+}
+
+#[cfg(test)]
+mod usage {
+    use super::*;
+
+    /// cargo test live_usage -- --ignored --nocapture
+    /// One tiny streamed reply per provider with a key: prints the token counts it reported.
+    #[tokio::test]
+    #[ignore]
+    async fn live_usage() {
+        use futures::StreamExt;
+        let s = crate::data::Store::open().load_settings();
+        for provider in [Provider::OpenAI, Provider::Xai, Provider::Anthropic, Provider::Gemini, Provider::Together] {
+            let key = s.key(provider).to_string();
+            if key.is_empty() {
+                println!("{provider:?}: no key");
+                continue;
+            }
+            let models = list_models(provider, key.clone()).await.unwrap_or_default();
+            let want = std::env::var(format!("{provider:?}").to_uppercase()).ok();
+            let Some(m) = models
+                .iter()
+                .filter(|m| m.kind == crate::data::ModelKind::Chat)
+                .find(|m| want.as_deref().is_none_or(|w| m.id == w))
+            else {
+                println!("{provider:?}: no chat model");
+                continue;
+            };
+            let req = ChatRequest {
+                system: "Reply with one word.".into(),
+                turns: vec![Turn { role: Role::User, text: "Say hi.".into(), images: vec![] }],
+                max_tokens: Some(2000),
+                effort: None,
+            };
+            let mut events = std::pin::pin!(stream_chat(provider, key, m.id.clone(), req));
+            let (mut text, mut usage, mut err) = (String::new(), None, None);
+            while let Some(e) = events.next().await {
+                match e {
+                    StreamEvent::Delta(d) => text.push_str(&d),
+                    StreamEvent::Usage(i, o) => usage = Some((i, o)),
+                    StreamEvent::Done => break,
+                    StreamEvent::Failed(e) => { err = Some(e); break }
+                }
+            }
+            println!("{provider:?} {}: {:?} usage {usage:?} err {err:?}", m.id, text.trim());
+        }
+    }
+
+    #[test]
+    fn reads_token_counts() {
+        let mut u = (0, 0);
+        read_usage(Provider::Anthropic, &json!({"type":"message_start","message":{"usage":{"input_tokens":100,"cache_read_input_tokens":900,"output_tokens":1}}}), &mut u);
+        read_usage(Provider::Anthropic, &json!({"type":"message_delta","usage":{"output_tokens":250}}), &mut u);
+        assert_eq!(u, (1000, 250));
+        let mut u = (0, 0);
+        read_usage(Provider::OpenAI, &json!({"choices":[{"delta":{"content":"hi"}}],"usage":null}), &mut u);
+        read_usage(Provider::Xai, &json!({"choices":[],"usage":{"prompt_tokens":1200,"completion_tokens":340}}), &mut u);
+        assert_eq!(u, (1200, 340));
     }
 }
