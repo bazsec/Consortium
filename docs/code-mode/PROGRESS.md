@@ -5,6 +5,12 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — #33 quick path for small changes
+- The driver starts each plan with `SIZE: small` or `SIZE: large`. Small changes (a few lines, one or two files, no design choices) skip the plan review and go straight to building; the code review still runs, told to look closely but answer briefly. The header says "Quick fix". Small changes only add a PROGRESS note instead of rewriting all the notes.
+- Live: the to-do off-by-one went plan (4 s, sized small) → build with its own 5-case check (19 s) → Grok's code review → done in **39 s**, down from ~145 s. The fix works by hand.
+- Tested: unit test for SIZE parsing. 25 pass.
+- Next: #34, a reviewer takes the wheel when the driver is stuck.
+
 ### 2026-12-11 — #32 planning sees the code
 - Planning and plan review now get the project's code (same snapshot and budget as building, plus the notes), and the driver is told to name real functions and READ anything missing first. Empty projects say so.
 - Live: on a to-do CLI whose bug is in a function I renamed to `mark()` (so it can't be guessed), the plan named `mark()`, explained the off-by-one against `render()`, and added a `done 0` edge case. In 3 s.

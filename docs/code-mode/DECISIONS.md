@@ -37,3 +37,6 @@ Brett wants the non-driving models to help build, not just check. To keep it fro
 ## Shared notes live in notes/ (2026-12-11)
 Brett wants the models to keep .md files they refer back to. They go in a visible `notes/` folder in the project (not the hidden `.consortium/`), so Brett can read and edit them too. The driver owns PLAN, PROGRESS and PROJECT, because it does the building. The app writes DECISIONS and IDEAS from its own records, so they can't drift from what was actually decided. Notes are re-read from disk every turn, so edits by Brett count right away.
 
+## Small changes skip the plan review, never the code review (2026-12-11)
+The audit showed a one-line fix taking ~2.5 minutes. The driver sizes each request itself (it has just read the code). Small ones skip only the plan review: a plan for a one-line fix rarely gains from review, but the code always gets a second model's look, so the safety net stays. If the driver sizes wrongly, the code review still catches it.
+

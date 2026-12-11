@@ -866,6 +866,7 @@ impl App {
         // A new message supersedes an open question or block.
         chat.project.question = None;
         chat.project.blocked.clear();
+        chat.project.quick = false;
         chat.messages.push(ChatMessage {
             id: data::new_id(),
             author: Author::User,
@@ -1024,7 +1025,12 @@ impl App {
         match review.step {
             Step::Planning => {
                 let ok = chat.messages.last().is_some_and(|m| m.stage == Some(Stage::Plan) && !m.error);
-                if ok { self.begin_step(chat_id, Step::Critiquing) } else { self.end_review(chat_id) }
+                match (ok, chat.project.quick) {
+                    // A small change goes straight to building; the code review still checks it.
+                    (true, true) => self.begin_step(chat_id, Step::Building),
+                    (true, false) => self.begin_step(chat_id, Step::Critiquing),
+                    (false, _) => self.end_review(chat_id),
+                }
             }
             Step::Critiquing => {
                 let round: Vec<&ChatMessage> = chat
@@ -1321,6 +1327,7 @@ impl App {
         let mut decisions = Vec::new();
         let mut question = None;
         let mut pitched: Option<String> = None;
+        let mut quick: Option<bool> = None;
         let mut idea_calls: Vec<(usize, data::IdeaStatus, String)> = Vec::new();
         let folder = self
             .running
@@ -1348,6 +1355,12 @@ impl App {
                 if matches!(message.stage, Some(Stage::Plan | Stage::Response | Stage::Build | Stage::Fix)) {
                     idea_calls = conductor::idea_verdicts(&raw).1;
                     message.content = conductor::idea_verdicts(&message.content).0;
+                }
+                // The driver's sizing: small changes skip the plan review.
+                if message.stage == Some(Stage::Plan) {
+                    let (rest, size) = conductor::plan_size(&message.content);
+                    message.content = rest;
+                    quick = Some(size == Some(true));
                 }
                 // A reviewer's idea, kept apart from its verdict.
                 if matches!(message.stage, Some(Stage::Critique | Stage::CodeReview)) {
@@ -1460,6 +1473,11 @@ impl App {
         {
             chat.project.decisions.extend(decisions.into_iter().map(|d| Decision { source: message_id.to_string(), ..d }));
             chat.project.question = question;
+        }
+        if let Some(q) = quick
+            && let Some(chat) = self.chat_mut(&chat_id)
+        {
+            chat.project.quick = q;
         }
         self.sync_notes(&chat_id);
         if remove {
@@ -1593,7 +1611,11 @@ impl App {
 
     /// The Code mode step a chat is in, for the header.
     pub fn step_label(&self, chat_id: &str) -> Option<&'static str> {
-        self.reviews.get(chat_id).map(|r| r.step.label())
+        let quick = self.chats.iter().find(|c| c.id == chat_id).is_some_and(|c| c.project.quick);
+        self.reviews.get(chat_id).map(|r| match r.step {
+            Step::Building if quick => "Quick fix",
+            step => step.label(),
+        })
     }
 
     /// Updates what a pending reply is doing, keeping when it started.

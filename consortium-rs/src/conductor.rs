@@ -354,7 +354,13 @@ fn notes_note(chat: &Chat, cue: Cue) -> String {
              whether the check passed, and what's next. Never rewrite older entries.\n\
              - {NOTES_DIR}/PROJECT.md: how to run and test the project, its layout, and conventions to follow. \
              Create it on the first build; update it when any of that changes.\n\
-             {NOTES_DIR}/DECISIONS.md and {NOTES_DIR}/IDEAS.md are kept by the app; don't write them."
+             {NOTES_DIR}/DECISIONS.md and {NOTES_DIR}/IDEAS.md are kept by the app; don't write them.{small}",
+            small = if chat.project.quick {
+                " This is a small change: just add the PROGRESS entry (and create PROJECT.md if it's missing); \
+                 leave the other notes alone unless they're now wrong."
+            } else {
+                ""
+            },
         ),
         Cue::Critique | Cue::ReviewCode => format!(
             "\n\nCheck the work against {NOTES_DIR}/PLAN.md and the decisions. If the notes are wrong, missing \
@@ -377,7 +383,10 @@ fn cue_text(chat: &Chat, cue: Cue, code: &str) -> Option<String> {
             "(Moderator: you're the driver. Before writing any code, propose a short plan for the human's \
              latest request: the approach, the key choices and why, and the files you'd create or change. \
              Base it on the code as it is: name the real functions and files involved, and if a file that \
-             matters isn't shown below, READ it first. Under 250 words. Don't write the code yet: the others \
+             matters isn't shown below, READ it first. Start with one line, `SIZE: small` or `SIZE: large`. \
+             Small means a change of a few lines in one or two files with no real design choices (a bug fix, \
+             a tweak); small changes skip the plan review and go straight to building, so keep that plan to \
+             a few sentences. Anything else is large. Under 250 words. Don't write the code yet: the others \
              will review the plan first.)"
                 .into(),
             code,
@@ -416,7 +425,7 @@ fn cue_text(chat: &Chat, cue: Cue, code: &str) -> Option<String> {
         ),
         Cue::ReviewCode => with_code(
             format!(
-                "(Moderator: {driver} just wrote the code below. Review it on your own, against the agreed plan. \
+                "(Moderator: {driver} just wrote the code below. Review it on your own, against the agreed plan.{quick} \
                  Check it would really run: missing files, wrong paths or imports, undefined names, logic bugs, \
                  and anything the plan needs that's missing. If command results are included, a failing check is \
                  a problem to raise; you may also READ files or RUN a check yourself. Then answer one of three \
@@ -424,7 +433,13 @@ fn cue_text(chat: &Chat, cue: Cue, code: &str) -> Option<String> {
                  worth fixing, list at most 4 numbered problems, each naming the file and what to change. If it \
                  must not be kept as it is (it doesn't run, it breaks what worked, it does something unsafe, or it \
                  ignores the plan), start your reply with {BLOCK}, then the numbered reasons. Block only for \
-                 serious problems. No praise, no style nits.)"
+                 serious problems. No praise, no style nits.)",
+                quick = if chat.project.quick {
+                    " This was sized as a small change and skipped the plan review, so check the change itself \
+                     closely but keep your reply brief."
+                } else {
+                    ""
+                },
             ),
             code,
         ),
@@ -626,6 +641,28 @@ pub fn parse_response(raw: &str, now: i64) -> (String, Vec<Decision>, Option<Que
     (prose.trim().to_string(), decisions, question)
 }
 
+/// The driver's plan without its `SIZE:` line, and whether it said small.
+pub fn plan_size(text: &str) -> (String, Option<bool>) {
+    let mut size = None;
+    let mut kept = Vec::new();
+    for line in text.lines() {
+        let bare = line.trim().trim_start_matches(['-', '*', '>', '#', ' ', '`']).trim_end_matches(['`', '*', '.']);
+        if size.is_none() && bare.len() > 5 && bare[..5].eq_ignore_ascii_case("SIZE:") {
+            let word = bare[5..].trim().trim_matches(['*', '`', ' ']).to_lowercase();
+            if word.starts_with("small") {
+                size = Some(true);
+                continue;
+            }
+            if word.starts_with("large") {
+                size = Some(false);
+                continue;
+            }
+        }
+        kept.push(line);
+    }
+    (kept.join("\n").trim().to_string(), size)
+}
+
 /// A reviewer's reply that blocks the code: Some(the reasons) or None.
 pub fn blocking(text: &str) -> Option<String> {
     let t = text.trim().trim_start_matches(['*', '#', ' ']);
@@ -789,6 +826,13 @@ mod tests {
             (3, IdeaStatus::Declined, "out of scope".into()),
         ]);
         assert!(idea_verdicts("IDEA 1: maybe").1.is_empty());
+    }
+
+    #[test]
+    fn sizes() {
+        assert_eq!(plan_size("SIZE: small\nFix mark()."), ("Fix mark().".into(), Some(true)));
+        assert_eq!(plan_size("**SIZE:** large\n\nA plan."), ("A plan.".into(), Some(false)));
+        assert_eq!(plan_size("A plan with no size."), ("A plan with no size.".into(), None));
     }
 
     #[test]
@@ -1221,8 +1265,11 @@ mod live_build {
         if std::env::var("PLAN_ONLY").is_ok() {
             return;
         }
+        let (plan, size) = plan_size(&plan);
+        println!("===== SIZE {size:?}");
+        chat.project.quick = size == Some(true);
         chat.messages.push(msg(as_model(&driver), Some(Stage::Plan), plan, vec![]));
-        let (crit, _, _) = reply(&chat, &reviewer, Cue::Critique).await;
+        let crit = if chat.project.quick { APPROVE.to_string() } else { reply(&chat, &reviewer, Cue::Critique).await.0 };
         let approved = approval(&crit).is_some();
         println!("===== CRITIQUE approved={approved}\n{crit}\n");
         if approved {

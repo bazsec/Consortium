@@ -1,18 +1,16 @@
-# Plan: #33 Right-size the process
+# Plan: #34 A reviewer takes the wheel
 
 ## Goal
-Small changes (a bug fix, a tweak) finish in well under a minute; big ones still get the full review.
+When the driver can't get the check passing, a different model gets one try with fresh eyes, instead of the step just ending in failure.
 
 ## Approach
-- The driver's plan starts with one line: `SIZE: small` or `SIZE: large`. Small means a change to a few lines in one or two files with no design choices.
-- Small: skip the plan review; go straight to Build. The code review still runs after (the safety net stays), but reviewers are told to keep it brief.
-- The human can always ask for a review; Build it / Keep building is unchanged.
-- The header pill says "Quick fix" for small.
+- After a Build or Fix reply, run the project's check (the app already knows it). If it fails and the reply's own tries are used up, hand a Fix turn to the reviewer best placed (the first reviewer), with the failing output and a note that the driver got stuck.
+- That reviewer writes the fix (FILE/EDIT), runs the check, and reports. The code review then goes on as usual, with the driver reviewing.
+- One handover per step; if it still fails, the step ends and says so plainly.
 
 ## Files
-- `consortium-rs/src/conductor.rs` — `SIZE:` in the Plan prompt; `plan_size()` parser.
-- `consortium-rs/src/app.rs` — Planning → Building when small.
+- `consortium-rs/src/app.rs` — run the check after building; the handover.
+- `consortium-rs/src/conductor.rs` — `Cue::Rescue` prompt.
 
 ## Tests
-- Unit: parsing SIZE lines.
-- Live: the to-do bug is sized small and goes plan → build → code review, faster than before.
+- Live: a project with a bug the driver is told not to notice (or a deliberately hard failure); the reviewer fixes it.

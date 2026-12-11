@@ -769,6 +769,9 @@ pub struct Project {
     /// Commands the human chose to "always allow" ("cargo test").
     #[serde(default)]
     pub allowed: Vec<String>,
+    /// The driver sized the current request as small: no plan review, a brief code review.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quick: bool,
     /// Ideas the reviewers pitched, in order; numbered from 1 for the models.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ideas: Vec<Idea>,
