@@ -6,6 +6,12 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — #71 old-versus-new comparison for refactors
+- For a request that must keep behaviour (refactor, "behaviour must not change", pull … into, deduplicate …) in a git project, the code reviewer is asked for a `COMPARE:` script that calls the changed code on many inputs, odd ones included. The app turns it into one command: unpack the last commit into the command's scratch folder (`git archive HEAD`), run the script there and in the project, diff the outputs, and print SAME or the differing lines. It runs with the review's PROOFs, under the same permission rules and sandbox, and the reviewer sees the result before its final verdict.
+- Live, the thirteenth audit's refactor with a planted behaviour change (newsletter switched to String(email)): Grok caught it (reading the old files with git show and running its own check), blocked, and the fix restored it with a test. Second run (only two files refactored, behaviour kept): Grok wrote a COMPARE over 23 inputs including null, undefined, 1, {} and [] → SAME; plus a PROOF that newsletter.js wasn't refactored yet, red then green.
+- Tested: request detection; COMPARE parsing; the command on a real repository (SAME, then DIFFERENT with -1/+2, scratch cleared); 62 pass; app launches. Limits: compares against the last commit (uncommitted work before the build counts as new), and untracked dependencies (node_modules) aren't copied.
+- Next: fourteenth audit (#56, #70, #71 since the thirteenth).
+
 ### 2026-12-11 — #70 long review rounds: bounded, not runaway
 - Reran the thirteenth audit's refactor from its first commit with per-round logging (ROUNDS=1): Grok's code review was 4 short rounds (95, 918, 55, 514 characters; 18 s). The 34k characters seen before match the review's 8,000-token cap (about 32k characters), so it was one round running to the cap (most likely a long edge-case script), which the cap already bounds. No guard added; the logging stays for the next time.
 - Next: #71 differential check for refactors.

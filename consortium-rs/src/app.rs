@@ -1944,7 +1944,10 @@ impl App {
             // A review with PROOFs: run them once on the code as reviewed, so each is seen to fail.
             if matches!(l.cue, Cue::Fix | Cue::ReviewCode) && !l.proved {
                 let review = l.cue == Cue::ReviewCode;
-                let proofs = if review { conductor::proofs(&raw) } else { conductor::round_proofs(chat) };
+                let mut proofs = if review { conductor::proofs(&raw) } else { conductor::round_proofs(chat) };
+                // A refactor's review: old-versus-new comparisons run with the proofs.
+                let compared = if review { conductor::compares(&raw) } else { Vec::new() };
+                proofs.extend(compared.iter().map(|c| conductor::compare_command(c)));
                 if !proofs.is_empty() {
                     self.lookups.get_mut(message_id)?.proved = true;
                     self.running.remove(message_id);
@@ -1956,7 +1959,18 @@ impl App {
                         folder,
                         raw,
                         labels: Vec::new(),
-                        results: vec![if review { conductor::RED_NOTE } else { conductor::PROOF_NOTE }.to_string()],
+                        results: if review {
+                            [
+                                (proofs.len() > compared.len()).then_some(conductor::RED_NOTE),
+                                (!compared.is_empty()).then_some(conductor::COMPARE_NOTE),
+                            ]
+                            .into_iter()
+                            .flatten()
+                            .map(String::from)
+                            .collect()
+                        } else {
+                            vec![conductor::PROOF_NOTE.to_string()]
+                        },
                         commands: proofs,
                     };
                     return Some(self.dispatch_run(run, &allowed));

@@ -272,6 +272,25 @@ pub fn causes(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// For a change that must keep behaviour: the reviewer writes a COMPARE script, run on old and new.
+fn compare_note(chat: &Chat) -> String {
+    let request = chat.messages.iter().rev().find(|m| matches!(m.author, Author::User)).map(|m| m.content.as_str()).unwrap_or("");
+    if !keeps_behaviour(request) || chat.project.folder.as_deref().is_none_or(|f| !f.join(".git").exists()) {
+        return String::new();
+    }
+    " This change must keep behaviour, so prove it: add a line `COMPARE:` then a ```sh block, a script that \
+     calls the changed code directly on many inputs, odd ones included, and prints one line per input and \
+     result (not the test runner). The app runs it on the last commit and on the code now and shows you any \
+     difference before your final verdict."
+        .into()
+}
+
+/// What a reviewer hears with the result of its COMPARE scripts.
+pub const COMPARE_NOTE: &str = "(App: your COMPARE scripts ran on the last commit and on the code now; a SAME line \
+means identical output, DIFFERENT shows the lines that changed. A difference the request didn't ask for is a \
+behaviour change to raise. Then give your whole review again as your final answer, with its verdict. Don't RUN \
+them again.)";
+
 /// For a bug report: the build adds a regression test per cause; the review checks there is one.
 fn regression_note(chat: &Chat, review: bool) -> String {
     let request = chat.messages.iter().rev().find(|m| matches!(m.author, Author::User)).map(|m| m.content.as_str()).unwrap_or("");
@@ -676,7 +695,7 @@ fn cue_text(chat: &Chat, cue: Cue, code: &str) -> Option<String> {
                  (an unexplained change, an odd choice) and its answer would change your verdict, don't guess and \
                  don't tell {driver} to \"verify\" it: your whole reply can be one line, `ASK: <question>`, and \
                  {driver}'s answer comes back to you before you decide.)",
-                tests = tests_note(chat, true) + &regression_note(chat, true),
+                tests = tests_note(chat, true) + &regression_note(chat, true) + &compare_note(chat),
                 promises = if chat.project.quick {
                     ""
                 } else {
@@ -1007,11 +1026,47 @@ pub fn answer_request(
 
 /// The scripts a review gave as `PROOF:` + a fenced block: each fails until its bug is fixed.
 pub fn proofs(text: &str) -> Vec<String> {
+    scripts_after(text, "PROOF:")
+}
+
+/// The scripts a review gave as `COMPARE:` + a fenced block: run on the old and the new code.
+pub fn compares(text: &str) -> Vec<String> {
+    scripts_after(text, "COMPARE:")
+}
+
+/// Whether the request asks for a change that keeps behaviour (a refactor).
+pub fn keeps_behaviour(request: &str) -> bool {
+    let l = request.to_lowercase().replace(['\u{2019}', '\''], "");
+    [
+        "behaviour must not change", "behavior must not change", "without changing behaviour",
+        "without changing behavior", "keep the behaviour", "keep the behavior", "same behaviour",
+        "same behavior", "refactor", "pull it into", "pull them into", "deduplicate", "clean up the code",
+    ]
+    .iter()
+    .any(|w| l.contains(w))
+}
+
+/// One command that runs `script` on the last commit (unpacked into the command's scratch folder)
+/// and on the project as it is now, and prints whether the outputs match or how they differ.
+pub fn compare_command(script: &str) -> String {
+    format!(
+        "old=\"$TMPDIR/old\"; mkdir -p \"$old\" && git archive HEAD | tar -x -C \"$old\" || {{ echo 'COMPARE needs a git \
+         repository with a commit to compare against.'; exit 2; }}\n\
+         (cd \"$old\" && {{ {script}\n}}) > \"$TMPDIR/old.out\" 2>&1\n\
+         ({{ {script}\n}}) > \"$TMPDIR/new.out\" 2>&1\n\
+         if diff -u \"$TMPDIR/old.out\" \"$TMPDIR/new.out\" > \"$TMPDIR/diff.out\"; then\n\
+         echo \"SAME: old and new code print the same $(wc -l < \"$TMPDIR/new.out\" | tr -d ' ') lines.\"\n\
+         else\n  echo 'DIFFERENT (--- old, +++ new):'; head -60 \"$TMPDIR/diff.out\"; exit 1\nfi"
+    )
+}
+
+/// The scripts after a `<word>` line (bold, glued to a sentence and all).
+fn scripts_after(text: &str, word: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut lines = text.lines();
     while let Some(line) = lines.next() {
         let t = line.trim().trim_matches(['*', '`', ' ', '#']);
-        let Some(before) = t.strip_suffix("PROOF:") else { continue };
+        let Some(before) = t.strip_suffix(word) else { continue };
         if before.ends_with(|c: char| c.is_alphanumeric() || c == '_') {
             continue;
         }
@@ -1513,6 +1568,30 @@ mod tests {
         assert_eq!(keep.len(), 2, "{keep:?}");
         assert!(keep[0].starts_with("d=$TMPDIR") && keep[1].starts_with("python3 -"));
         assert!(keep_request("Grok", &keep).contains("```sh\npython3 -"));
+    }
+
+    #[tokio::test]
+    async fn comparing_old_and_new() {
+        assert!(keeps_behaviour("Pull it into one shared module. Behaviour must not change."));
+        assert!(keeps_behaviour("Please refactor the parser"));
+        assert!(!keeps_behaviour("Add a dark mode"));
+        assert_eq!(compares("COMPARE:\n```sh\nnode check.mjs\n```"), vec!["node check.mjs".to_string()]);
+        // A real repository: old code prints 1, new code prints 2.
+        let root = std::env::temp_dir().join(format!("consortium-cmp-{}", crate::data::new_id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let git = |args: &[&str]| std::process::Command::new("git").args(args).current_dir(&root).output().unwrap();
+        git(&["init", "-q"]);
+        std::fs::write(root.join("v.txt"), "1\n").unwrap();
+        git(&["add", "-A"]);
+        git(&["-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-qm", "one"]);
+        let r = crate::project::run_command(root.clone(), compare_command("cat v.txt")).await;
+        assert!(r.output.contains("SAME: old and new code print the same 1 lines."), "{}", r.output);
+        std::fs::write(root.join("v.txt"), "2\n").unwrap();
+        let r = crate::project::run_command(root.clone(), compare_command("cat v.txt")).await;
+        assert_eq!(r.code, Some(1), "{}", r.output);
+        assert!(r.output.contains("DIFFERENT") && r.output.contains("-1") && r.output.contains("+2"), "{}", r.output);
+        assert!(!root.join(".consortium/tmp").read_dir().is_ok_and(|mut d| d.next().is_some()), "scratch cleared");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -2033,9 +2112,14 @@ mod live_build {
                 }
                 let note = if cue == Cue::ReviewCode { RED_NOTE } else { PROOF_NOTE };
                 if asked.is_empty() && matches!(cue, Cue::Fix | Cue::ReviewCode) && !extra.iter().any(|x| x.text.starts_with(note)) {
-                    let proofs = if cue == Cue::ReviewCode { proofs(&raw) } else { round_proofs(chat) };
+                    let mut proofs = if cue == Cue::ReviewCode { proofs(&raw) } else { round_proofs(chat) };
+                    let compared = if cue == Cue::ReviewCode { compares(&raw) } else { Vec::new() };
+                    proofs.extend(compared.iter().map(|c| compare_command(c)));
                     if !proofs.is_empty() {
                         let mut results = vec![note.to_string()];
+                        if !compared.is_empty() {
+                            results.push(COMPARE_NOTE.to_string());
+                        }
                         for cmd in &proofs {
                             let r = crate::project::run_command(root.clone(), cmd.clone()).await;
                             println!("   PROOF -> {:?}: {}", r.code, cmd.lines().next().unwrap_or(""));
