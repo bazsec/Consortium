@@ -5,6 +5,10 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — v006 released
+- Released **v006** (ideas, shared notes, earlier rounds, the RUN: fix). Universal binary, codesign OK, dmg VALID, version 6. Latest release.
+- Next: #29, a Run button.
+
 ### 2026-12-11 — #31 shared notes in the project (Brett's request)
 - Each Code mode project now has a `notes/` folder the team works from:
   - `PLAN.md`: the agreed plan as a checklist; the driver ticks off milestones.
