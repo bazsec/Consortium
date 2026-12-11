@@ -1,12 +1,14 @@
 # Progress
 
 ## Waiting on Brett
-- Publish roadmap #1–#4 (build step, edits, lookups, commands) as **v005**? Built and tested on the Mac Studio, not released, and the new cards haven't been checked on screen.
+- Gemini: when the free tier runs out, fall back to Hydrogen with a friendly message, or will Brett add billing?
 
 ## Log (newest first)
 
-### 2026-12-11 — pushed
-- Brett OK'd pushing on my own judgment. Pushed everything since v004 to main as 68cdbeb (diff scanned for keys first). Releases still need his yes.
+### 2026-12-11 — v005 released
+- Brett OK'd committing, pushing and releasing on my own judgment.
+- Released **v005** (commit 0685a8f): universal binary, codesign OK, dmg VALID, version 5. It's the latest release, so the in-app updater will offer it.
+- Next: #26, keep every round of a reply visible.
 
 ### 2026-12-11 — #27 show what a pending reply is doing
 - Pending replies now say what they're doing: Thinking, Writing, Running `cmd`, or Waiting for your OK. Elapsed time appears after 5 s ("Running node --test · 12s", "· 2m 15s").
