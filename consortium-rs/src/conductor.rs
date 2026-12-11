@@ -926,6 +926,11 @@ pub fn round_proofs(chat: &Chat) -> Vec<String> {
     out
 }
 
+/// What a reviewer hears after the app ran its PROOF scripts on the code as reviewed.
+pub const RED_NOTE: &str = "(App: the app ran your PROOF scripts on the code as it is now; results below. A PROOF \
+that passes now proves nothing: drop it, or rewrite it so it fails on this bug. Then give your whole review again \
+as your final answer, with its verdict and the PROOFs that failed. Don't RUN them again.)";
+
 /// What the driver hears with the PROOF results after its fix.
 pub const PROOF_NOTE: &str = "(App: after your fix, the app ran the reviewers' PROOF scripts; results below. Each \
 must pass (exit 0). If one still fails, fix it now with FILE or EDIT blocks and RUN it again; if you're sure a \
@@ -1788,10 +1793,11 @@ mod live_build {
                     extra.push(Turn { role: Role::User, text: CHECK_FIRST.into(), images: vec![] });
                     continue;
                 }
-                if asked.is_empty() && cue == Cue::Fix && !extra.iter().any(|x| x.text.starts_with(PROOF_NOTE)) {
-                    let proofs = round_proofs(chat);
+                let note = if cue == Cue::ReviewCode { RED_NOTE } else { PROOF_NOTE };
+                if asked.is_empty() && matches!(cue, Cue::Fix | Cue::ReviewCode) && !extra.iter().any(|x| x.text.starts_with(note)) {
+                    let proofs = if cue == Cue::ReviewCode { proofs(&raw) } else { round_proofs(chat) };
                     if !proofs.is_empty() {
-                        let mut results = vec![PROOF_NOTE.to_string()];
+                        let mut results = vec![note.to_string()];
                         for cmd in &proofs {
                             let r = crate::project::run_command(root.clone(), cmd.clone()).await;
                             println!("   PROOF -> {:?}: {}", r.code, cmd.lines().next().unwrap_or(""));

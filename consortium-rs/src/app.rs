@@ -1855,8 +1855,10 @@ impl App {
                 return Some(self.carry_on(&chat_id, message_id, &key, raw, Vec::new(), vec![conductor::CHECK_FIRST.into()]));
             }
             // A fix is done: run the reviewers' PROOF scripts once; any that fail go back to the driver.
-            if l.cue == Cue::Fix && !l.proved {
-                let proofs = conductor::round_proofs(chat);
+            // A review with PROOFs: run them once on the code as reviewed, so each is seen to fail.
+            if matches!(l.cue, Cue::Fix | Cue::ReviewCode) && !l.proved {
+                let review = l.cue == Cue::ReviewCode;
+                let proofs = if review { conductor::proofs(&raw) } else { conductor::round_proofs(chat) };
                 if !proofs.is_empty() {
                     self.lookups.get_mut(message_id)?.proved = true;
                     self.running.remove(message_id);
@@ -1868,7 +1870,7 @@ impl App {
                         folder,
                         raw,
                         labels: Vec::new(),
-                        results: vec![conductor::PROOF_NOTE.to_string()],
+                        results: vec![if review { conductor::RED_NOTE } else { conductor::PROOF_NOTE }.to_string()],
                         commands: proofs,
                     };
                     return Some(self.dispatch_run(run, &allowed));

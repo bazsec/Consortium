@@ -6,6 +6,12 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — #64 each PROOF is seen to fail first
+- When a code review contains PROOF scripts, the app runs them right away on the code as reviewed (same permission rules as RUN) and gives the results back to the reviewer, who then gives its final review: a PROOF that passed proves nothing and is dropped or rewritten. Only the final review's PROOFs are rerun after the fix (earlier rounds are kept for display only).
+- Live, median project: PROOF exit 1 at review (red), exit 0 after ChatGPT's fix (green); the CLI prints 3.0 / 3.0. Review 17 s, fix 14 s, 31 s in all.
+- Tested: 54 pass; app launches.
+- Next: eleventh audit (#61, #62, #63, #64 since the tenth).
+
 ### 2026-12-11 — #63 reviewers prove bugs (PROOF scripts)
 - A code reviewer raising a bug it can show now adds `PROOF:` + a ```sh block that fails until the bug is fixed (one per bug, only that bug). When the fix turn finishes, the app runs every PROOF from that review round (same permission rules as RUN); results go back to the driver once, who fixes what still fails or says in one line why a PROOF is wrong.
 - Live (planted median bug, harness started at the review with the new BUILT_AS mode):
