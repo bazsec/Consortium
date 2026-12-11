@@ -1167,9 +1167,9 @@ pub fn detect_check(root: &Path) -> Option<String> {
     if py_tests {
         return Some("python3 -m unittest".into());
     }
-    if has("project.godot") {
-        // Loads the project and its scripts once, printing any script errors.
-        return godot_binary().map(|b| godot_check(&b));
+    if let Some(dir) = godot_project_dir(root) {
+        // Loads the project and its scripts once, failing on script errors.
+        return godot_binary().map(|b| godot_check(&b).replace("--path .", &format!("--path {}", shell_quote(&dir))));
     }
     // Node's built-in test runner.
     let js_tests = files.iter().any(|f| {
@@ -1207,6 +1207,18 @@ impl RunTarget {
 }
 
 /// How to run the project, if it's clear.
+/// The folder holding the project's project.godot, relative to the project:
+/// "." at the top, or a folder one level down.
+pub fn godot_project_dir(root: &Path) -> Option<String> {
+    if root.join("project.godot").is_file() {
+        return Some(".".into());
+    }
+    list_files(root)
+        .into_iter()
+        .find(|f| f.matches('/').count() == 1 && f.ends_with("/project.godot"))
+        .map(|f| f.trim_end_matches("/project.godot").to_string())
+}
+
 pub fn detect_run(root: &Path) -> Option<RunTarget> {
     let has = |name: &str| root.join(name).is_file();
     if has("package.json") {
@@ -1224,8 +1236,11 @@ pub fn detect_run(root: &Path) -> Option<RunTarget> {
     if has("Cargo.toml") {
         return Some(RunTarget::Command("cargo run".into()));
     }
-    if has("project.godot") {
-        return Some(RunTarget::Command("godot --path .".into()));
+    // A Godot project, at the top or one folder down (drivers sometimes nest it).
+    if let Some(dir) = godot_project_dir(root)
+        && let Some(bin) = godot_binary()
+    {
+        return Some(RunTarget::Command(format!("{} --path {}", shell_quote(&bin), shell_quote(&dir))));
     }
     if has("go.mod") {
         return Some(RunTarget::Command("go run .".into()));
@@ -1759,6 +1774,22 @@ mod tests {
         let full: Vec<&str> = snap.lines().filter_map(|l| l.strip_prefix("FILE: ")).collect();
         println!("{} KB, {} files in full; first: {:?}", snap.len() / 1024, full.len(), &full[..full.len().min(5)]);
         println!("pricing in full: {}", full.contains(&"shop/pricing.py"));
+    }
+
+    #[test]
+    fn runs_godot_projects() {
+        let root = std::env::temp_dir().join(format!("consortium-godot-{}", crate::data::new_id()));
+        std::fs::create_dir_all(root.join("game")).unwrap();
+        std::fs::write(root.join("game/project.godot"), "config_version=5\n").unwrap();
+        assert_eq!(godot_project_dir(&root).as_deref(), Some("game"));
+        if let Some(bin) = godot_binary() {
+            let Some(RunTarget::Command(cmd)) = detect_run(&root) else { panic!("no run target") };
+            assert!(cmd.contains("--path game") && cmd.contains(&bin.replace(' ', "")[..5]), "{cmd}");
+            assert!(detect_check(&root).unwrap().contains("--headless --path game"));
+        }
+        std::fs::write(root.join("project.godot"), "config_version=5\n").unwrap();
+        assert_eq!(godot_project_dir(&root).as_deref(), Some("."));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

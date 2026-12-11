@@ -1,13 +1,12 @@
-# Plan: #51 No rubber-stamp approvals
+# Plan: #55 Reviewers see native games
 
 ## Goal
-A reviewer of a planned (non-small) build can't sign off without checking anything.
+Vision reviewers get a picture of a Godot game, as they do of a web page.
 
 ## Approach
-- A "bare" approval: ReviewCode, not quick, project folder set, reply approves, has no ✓/✗ checklist and this reviewer ran or read nothing this turn.
-- First time: push back once ("You approved without checking anything. RUN the tests or two edge cases, tick each plan promise ✓/✗, then give your verdict.").
-- If it's still bare: keep the approval but mark it "approved without checking" in the chat, so Brett sees it.
+- Godot: run with --write-movie <shots>/f.png --fixed-fps 30 --quit-after 60, keep the last frame, delete the rest; attach it like the page screenshot before CodeReviewing.
+- Rust: later (needs a window capture); note it as a limit.
 
 ## Tests
-- Unit: `bare_approval` detection.
-- Live: Grok on the audit-8 library, several runs; count bare approvals before and after.
+- Unit: the capture command; picking the last frame.
+- Live: the platformer menu reaches Grok as an image, and Grok describes it.

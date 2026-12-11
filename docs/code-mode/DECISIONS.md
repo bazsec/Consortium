@@ -67,3 +67,9 @@ Turning someone's existing folder into a repository is a surprise, so it's a but
 ## Tell models the text lines are their only tools (2026-12-11)
 Grok's reasoning showed it believed it could run commands itself, so it "ran" them in its head and replied with only an announcement. Nudges after the fact helped a little; saying up front that nothing runs unless the line is in the reply fixed most cases. Native function calling per provider would also work but would split the app into per-provider tool code; the text protocol stays.
 
+## Games in Rust or Godot, not the web (2026-12-11)
+Brett wants native games. The driver picks Rust (macroquad for small 2D, Bevy for bigger or 3D) or Godot 4 with GDScript, whichever fits, and says why; HTML only for something meant for a browser. The app finds Godot in /Applications rather than relying on a `godot` command. Godot's headless load exits 0 even when scripts don't parse, so its check greps the output for errors.
+
+## Accept loosely labelled code only in writing turns (2026-12-11)
+Models often head code with `**path**` or a fence like ```` ```rust src/main.rs ```` instead of `FILE:`. Builds and fixes accept these so the code is saved. Plans and reviews keep the strict format: a reviewer quoting a snippet under a file name must never overwrite that file.
+
