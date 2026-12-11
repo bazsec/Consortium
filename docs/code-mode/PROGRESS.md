@@ -5,6 +5,10 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — v008 released
+- Released **v008** (reviewer takes over; the Grok no-code fix). Universal binary, codesign OK, dmg VALID, version 8. Latest release.
+- Next: #35, a scoreboard and suggested driver.
+
 ### 2026-12-11 — #34 a reviewer takes the wheel
 - When the driver's Build or Fix reply ends with a failing command, the first reviewer gets one turn to fix it, with fresh eyes, the code and the failing output. The header says "Taking over". The driver then reviews that fix (the rescuer doesn't review its own work). One rescue per build step.
 - Found while testing: Grok answered every writing turn with a one-sentence diagnosis and no code, even as the driver (it can write file blocks when asked plainly). The cause was the request ending on test output, so it answered that. **Writing turns now end with the instruction to send FILE/EDIT blocks.** After that Grok fixed the bug 3/3 times on the first try. This likely also helps whichever model drives.
