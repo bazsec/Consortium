@@ -425,6 +425,8 @@ pub fn snapshot(root: &Path) -> String {
             let ext = rel.rsplit('.').next().unwrap_or("").to_lowercase();
             CODE_EXTS.contains(&ext.as_str()) || !rel.contains('.')
         })
+        // The notes are shown on their own, every turn.
+        .filter(|rel| !rel.starts_with(&format!("{NOTES_DIR}/")))
         .filter_map(|rel| {
             let meta = std::fs::metadata(root.join(&rel)).ok()?;
             (meta.len() < 200_000).then(|| (meta.modified().unwrap_or(std::time::UNIX_EPOCH), rel))
@@ -446,6 +448,115 @@ pub fn snapshot(root: &Path) -> String {
         out.push_str(&format!("(Not shown, to save space: {})\n", left_out.join(", ")));
     }
     out
+}
+
+// ---------- The team's notes ----------
+
+/// Where the models keep their shared notes, inside the project.
+pub const NOTES_DIR: &str = "notes";
+/// Notes the app writes from what's been decided; the models don't edit them.
+pub const KEPT_NOTES: &[&str] = &["DECISIONS.md", "IDEAS.md"];
+/// Most of the notes shown to a model in one turn.
+const NOTES_BUDGET: usize = 16_000;
+
+/// The project's notes (notes/*.md), for the models to read each turn:
+/// PROJECT, PLAN, PROGRESS first, then the rest. Long notes keep their end,
+/// where the newest entries are. Empty when there are none.
+pub fn read_notes(root: &Path) -> String {
+    let dir = root.join(NOTES_DIR);
+    if dir.is_symlink() {
+        return String::new();
+    }
+    let Ok(entries) = std::fs::read_dir(&dir) else { return String::new() };
+    let mut names: Vec<String> = entries
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| n.to_lowercase().ends_with(".md"))
+        .collect();
+    let rank = |n: &str| match n {
+        "PROJECT.md" => 0,
+        "PLAN.md" => 1,
+        "PROGRESS.md" => 2,
+        "DECISIONS.md" => 3,
+        "IDEAS.md" => 4,
+        _ => 5,
+    };
+    names.sort_by_key(|n| (rank(n), n.clone()));
+    let mut out = String::new();
+    let share = NOTES_BUDGET / names.len().max(1);
+    for name in names {
+        let Ok(text) = std::fs::read_to_string(dir.join(&name)) else { continue };
+        let mut text = text.trim().to_string();
+        if text.len() > share.max(4000) {
+            let mut cut = text.len() - share.max(4000);
+            while !text.is_char_boundary(cut) {
+                cut += 1;
+            }
+            text = format!("(… earlier part cut)\n{}", &text[cut..]);
+        }
+        let block = format!("FILE: {NOTES_DIR}/{name}\n````md\n{text}\n````\n\n");
+        if out.len() + block.len() > NOTES_BUDGET + 2000 {
+            break;
+        }
+        out.push_str(&block);
+    }
+    out
+}
+
+/// Writes the notes the app keeps (DECISIONS.md, IDEAS.md) from the chat's
+/// decisions and ideas. Skips any with nothing to say, and anything that
+/// would land outside the project.
+pub fn write_kept_notes(root: &Path, decisions: &[crate::data::Decision], ideas: &[crate::data::Idea]) {
+    if decisions.is_empty() && ideas.is_empty() {
+        return;
+    }
+    let Ok(root_real) = root.canonicalize() else { return };
+    let dir = root_real.join(NOTES_DIR);
+    if dir.is_symlink() || std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    if !dir.canonicalize().is_ok_and(|d| d.starts_with(&root_real)) {
+        return;
+    }
+    let header = "<!-- Kept up to date by Consortium from the chat. Edits here are replaced. -->\n\n";
+    let day = |at: i64| chrono::DateTime::from_timestamp_millis(at).map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default();
+    let mut files = Vec::new();
+    if !decisions.is_empty() {
+        let mut md = format!("{header}# Decisions\n\nWhat the team settled, newest last.\n\n");
+        for d in decisions {
+            md.push_str(&format!("- **{}**: {}", d.verdict.label(), d.text));
+            if !d.by.is_empty() {
+                md.push_str(&format!(" (from {})", d.by));
+            }
+            if !d.why.is_empty() {
+                md.push_str(&format!(". Why: {}", d.why));
+            }
+            md.push_str(&format!(" _{}_\n", day(d.at)));
+        }
+        files.push(("DECISIONS.md", md));
+    }
+    if !ideas.is_empty() {
+        let mut md = format!("{header}# Ideas\n\nSuggestions beyond the plan, and where each stands.\n\n");
+        for (n, i) in ideas.iter().enumerate() {
+            md.push_str(&format!("{}. **{}**: {} (from {})", n + 1, i.status.label(), i.text, i.by));
+            if !i.why.is_empty() {
+                md.push_str(&format!(". {}", i.why));
+            }
+            md.push('\n');
+        }
+        files.push(("IDEAS.md", md));
+    }
+    for (name, md) in files {
+        let path = dir.join(name);
+        if path.is_symlink() {
+            continue;
+        }
+        if std::fs::read_to_string(&path).is_ok_and(|old| old == md) {
+            continue;
+        }
+        let _ = std::fs::write(&path, md);
+    }
 }
 
 // ---------- Lookups the models ask for ----------
@@ -506,15 +617,17 @@ pub fn parse_lookups(raw: &str) -> Vec<Lookup> {
             continue;
         }
         let t = t.trim_start_matches(['-', '*', '>', ' ', '`']).trim_end_matches(['`', '*']);
-        let upper = t.to_uppercase();
+        // Only the capitalised keywords count: "Run: open index.html" is advice for the human.
+        let t = t.replacen(":**", ":", 1);
+        let t = t.as_str();
         let arg = |n: usize| t[n..].trim().trim_matches(['`', '"', '\'']).trim().to_string();
-        let lookup = if upper.starts_with("READ:") {
+        let lookup = if t.starts_with("READ:") {
             Lookup::Read(arg(5))
-        } else if upper.starts_with("SEARCH:") {
+        } else if t.starts_with("SEARCH:") {
             Lookup::Search(arg(7))
-        } else if upper.starts_with("LIST:") {
+        } else if t.starts_with("LIST:") {
             Lookup::List(arg(5))
-        } else if upper.starts_with("RUN:") {
+        } else if t.starts_with("RUN:") {
             let cmd = t[4..].trim().trim_matches('`').trim().to_string();
             if cmd.is_empty() {
                 continue;
@@ -858,6 +971,39 @@ mod tests {
         assert!(!is_allowed(&[], "cat /etc/hosts"));
         assert!(!is_allowed(&[], "ls ../.."));
         assert!(!is_allowed(&[], "grep -r key $HOME"));
+    }
+
+    #[test]
+    fn notes() {
+        let root = std::env::temp_dir().join(format!("consortium-notes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("notes")).unwrap();
+        assert_eq!(read_notes(&root), "");
+        std::fs::write(root.join("notes/PLAN.md"), "# Plan\n- [ ] board").unwrap();
+        std::fs::write(root.join("notes/PROJECT.md"), "Run: open index.html").unwrap();
+        std::fs::write(root.join("game.js"), "let x = 1;").unwrap();
+        let decisions = vec![crate::data::Decision {
+            verdict: crate::data::Verdict::Adopted, text: "Use a canvas".into(), by: "Grok".into(),
+            why: String::new(), at: 0, source: String::new(),
+        }];
+        write_kept_notes(&root, &decisions, &[]);
+        let notes = read_notes(&root);
+        // PROJECT first, then PLAN, then the kept DECISIONS.
+        let (a, b, c) = (notes.find("PROJECT.md").unwrap(), notes.find("PLAN.md").unwrap(), notes.find("DECISIONS.md").unwrap());
+        assert!(a < b && b < c, "{notes}");
+        assert!(notes.contains("**Adopted**: Use a canvas (from Grok)"));
+        assert!(!root.join("notes/IDEAS.md").exists());
+        // The code snapshot leaves the notes out.
+        let snap = snapshot(&root);
+        assert!(snap.contains("game.js") && !snap.contains("PLAN.md"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn advice_is_not_a_command() {
+        assert!(parse_lookups("Run: open `index.html` in a browser.").is_empty());
+        assert!(parse_lookups("Read: the docs first").is_empty());
+        assert_eq!(parse_lookups("**RUN:** `node --test`"), vec![Lookup::Run("node --test".into())]);
     }
 
     #[test]

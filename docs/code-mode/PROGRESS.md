@@ -5,6 +5,18 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — #31 shared notes in the project (Brett's request)
+- Each Code mode project now has a `notes/` folder the team works from:
+  - `PLAN.md`: the agreed plan as a checklist; the driver ticks off milestones.
+  - `PROGRESS.md`: a dated entry per build or fix step: what was done, whether the check passed, what's next.
+  - `PROJECT.md`: how to run and test, layout, conventions.
+  - `DECISIONS.md` and `IDEAS.md`: written by the app from the chat's decisions and ideas, so they're always accurate.
+- Every model sees the notes at every Code mode step (up to ~16 KB; long notes keep their newest end), and is told they outrank older chat. Reviewers check the work against PLAN.md and flag stale notes. The code snapshot leaves notes out to avoid sending them twice.
+- Live: ChatGPT built a snake game and wrote all three notes in the same reply (PLAN with every milestone ticked, a dated PROGRESS entry with the test result, a PROJECT.md with run/test steps and conventions). Grok approved. Tests passed.
+- Bug found and fixed: the driver's "Run: open index.html in a browser" advice was taken as a command (it failed harmlessly). Only capitalised `RUN:`/`READ:`/`SEARCH:`/`LIST:` lines count now, and the driver is told to give run instructions in plain words.
+- Tested: unit tests for reading/writing notes, ordering, snapshot exclusion, and advice not being a command. 23 pass.
+- Next: release v006, then #29, a Run button.
+
 ### 2026-12-11 — #30 ideas: building together (Brett's request)
 - Reviewers can now pitch **one idea per round** (a feature, a better approach, polish), as an `IDEA:` line, even alongside an approval. They see the ideas already on the list, so they don't repeat them. Ideas never count as problems, so they don't trigger fix rounds or blocks.
 - The driver sees up to 3 waiting ideas when it plans, answers, builds or fixes, and decides each: `now` (logged as an Adopted decision, credited to the reviewer), `later` (comes back at the next plan) or `no` with a reason.

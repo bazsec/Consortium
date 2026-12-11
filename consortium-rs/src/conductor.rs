@@ -323,8 +323,46 @@ pub fn idea_verdicts(text: &str) -> (String, Vec<(usize, IdeaStatus, String)>) {
 
 fn cue_note(chat: &Chat, cue: Cue, code: &str) -> Option<String> {
     let note = cue_text(chat, cue, code)?;
+    let notes = notes_note(chat, cue);
     let ideas = ideas_note(chat, cue);
-    Some(if ideas.is_empty() { note } else { format!("{note}{ideas}") })
+    Some(format!("{notes}{note}{ideas}"))
+}
+
+/// The team's notes (notes/*.md) and how to keep them, at each Code mode cue.
+fn notes_note(chat: &Chat, cue: Cue) -> String {
+    use crate::project::NOTES_DIR;
+    if chat.workspace != Workspace::Code || matches!(cue, Cue::Reply | Cue::Discuss | Cue::Settle) {
+        return String::new();
+    }
+    let Some(folder) = chat.project.folder.as_deref() else { return String::new() };
+    let notes = crate::project::read_notes(folder);
+    let today = chrono::Local::now().format("%Y-%m-%d");
+    let shown = if notes.is_empty() {
+        format!("(The project has no notes yet in {NOTES_DIR}/.)\n\n")
+    } else {
+        format!(
+            "The team's notes, your shared memory for this project. Read them before you start; they \
+             outrank anything older in the chat:\n\n{notes}"
+        )
+    };
+    let keep = match cue {
+        Cue::Build | Cue::Fix => format!(
+            "\n\nKeep the notes up to date in this same reply, with FILE or EDIT blocks like any file:\n\
+             - {NOTES_DIR}/PLAN.md: the agreed plan as a checklist of milestones (`- [ ]` / `- [x]`). Create it on the \
+             first build, tick off what's done, and change it only when the team has agreed a change.\n\
+             - {NOTES_DIR}/PROGRESS.md: add a short entry at the end: `## {today}`, what this step built or fixed, \
+             whether the check passed, and what's next. Never rewrite older entries.\n\
+             - {NOTES_DIR}/PROJECT.md: how to run and test the project, its layout, and conventions to follow. \
+             Create it on the first build; update it when any of that changes.\n\
+             {NOTES_DIR}/DECISIONS.md and {NOTES_DIR}/IDEAS.md are kept by the app; don't write them."
+        ),
+        Cue::Critique | Cue::ReviewCode => format!(
+            "\n\nCheck the work against {NOTES_DIR}/PLAN.md and the decisions. If the notes are wrong, missing \
+             something important, or out of date with the code, that's a problem worth raising."
+        ),
+        _ => String::new(),
+    };
+    format!("{shown}{keep}\n\n")
 }
 
 fn cue_text(chat: &Chat, cue: Cue, code: &str) -> Option<String> {
@@ -361,7 +399,7 @@ fn cue_text(chat: &Chat, cue: Cue, code: &str) -> Option<String> {
                 "(Moderator: the plan is agreed, so now build it. Start with two or three sentences on what this \
                  step builds. {FILE_FORMAT} If the whole plan is too big for one reply, build the next milestone \
                  that runs on its own and keep the reply under about 1,500 lines of code; the human can ask you \
-                 to keep going.{verify} After the files, say in one line how to run it, then end with one line: \
+                 to keep going.{verify} After the files, say in one line how the human can run it (plain words, not a RUN: line), then end with one line: \
                  `NEXT: <what's left to build>`, or `NEXT: nothing` once the plan is complete.)",
                 verify = verify_note(chat),
             ),

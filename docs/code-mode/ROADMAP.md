@@ -46,6 +46,7 @@ Status: todo / doing / done. Each item has a one-line test for "done".
 | # | Item | Status | Done when |
 |---|------|--------|-----------|
 | 30 | Reviewers suggest features and improvements, not just problems, without swamping the driver | done | Reviewers pitch at most one idea per round; the driver takes it now, saves it for later or declines; ideas are listed with their status |
+| 31 | The team keeps shared .md notes in the project and reads them back every turn | done | notes/PLAN, PROGRESS, PROJECT kept by the driver; DECISIONS and IDEAS kept by the app; all models see them each turn |
 
 ## Found in audit (2026-12-11, second)
 

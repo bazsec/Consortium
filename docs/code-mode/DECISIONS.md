@@ -34,3 +34,6 @@ Brett's Gemini API key is on Google's free tier ("limit: 0" for the newest model
 ## Reviewers pitch ideas, the driver decides (2026-12-11)
 Brett wants the non-driving models to help build, not just check. To keep it from swamping the driver: each reviewer gets at most one idea per round, sees the existing list, and ideas are separate from problems, so they never cause fix rounds. The driver decides each idea (now / later / no) in one line, and is asked about at most 3 at once. Ideas saved for later come back when the next round is planned. The human can promote any idea with Build next, or drop it.
 
+## Shared notes live in notes/ (2026-12-11)
+Brett wants the models to keep .md files they refer back to. They go in a visible `notes/` folder in the project (not the hidden `.consortium/`), so Brett can read and edit them too. The driver owns PLAN, PROGRESS and PROJECT, because it does the building. The app writes DECISIONS and IDEAS from its own records, so they can't drift from what was actually decided. Notes are re-read from disk every turn, so edits by Brett count right away.
+

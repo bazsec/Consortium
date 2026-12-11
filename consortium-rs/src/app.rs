@@ -1445,6 +1445,7 @@ impl App {
             chat.project.decisions.extend(decisions.into_iter().map(|d| Decision { source: message_id.to_string(), ..d }));
             chat.project.question = question;
         }
+        self.sync_notes(&chat_id);
         if remove {
             if let Some(chat) = self.chat_mut(&chat_id) {
                 chat.messages.retain(|m| m.id != message_id);
@@ -1554,6 +1555,18 @@ impl App {
             self.set_activity(message_id, Activity::WaitingForOk);
             self.permission.entry(chat_id).or_default().push_back(run);
             Some(operation::snap_to_end(MESSAGES_SCROLL))
+        }
+    }
+
+    /// Rewrites the notes the app keeps (notes/DECISIONS.md, notes/IDEAS.md)
+    /// in a Code mode chat's project folder.
+    fn sync_notes(&self, chat_id: &str) {
+        let Some(chat) = self.chats.iter().find(|c| c.id == chat_id) else { return };
+        if chat.workspace != Workspace::Code {
+            return;
+        }
+        if let Some(folder) = &chat.project.folder {
+            project::write_kept_notes(folder, &chat.project.decisions, &chat.project.ideas);
         }
     }
 
@@ -2128,6 +2141,7 @@ impl App {
                         idea.status = data::IdeaStatus::Taken;
                         idea.why = "You asked for it".into();
                         self.save_chat(&id);
+                        self.sync_notes(&id);
                         self.composer = text_editor::Content::with_text(&request);
                         operation::focus(COMPOSER)
                     }
@@ -2135,6 +2149,7 @@ impl App {
                         idea.status = data::IdeaStatus::Declined;
                         idea.why = "You dropped it".into();
                         self.save_chat(&id);
+                        self.sync_notes(&id);
                         Task::none()
                     }
                 }
@@ -2172,6 +2187,7 @@ impl App {
                             source: String::new(),
                         });
                         self.save_chat(&id);
+                        self.sync_notes(&id);
                         Task::none()
                     }
                     BlockChoice::Undo => {
