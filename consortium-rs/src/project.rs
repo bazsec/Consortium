@@ -8,6 +8,43 @@ const MAX_DEPTH: usize = 8;
 
 /// Every file in the project, as sorted relative paths ("src/main.js").
 /// Hidden files and build/dependency folders are skipped.
+/// Whether a file list holds the whole project (it stops at MAX_FILES).
+pub fn complete_list(files: &[String]) -> bool {
+    files.len() < MAX_FILES
+}
+
+/// Files that appeared since `before` was taken.
+pub fn leftovers(before: &[String], after: &[String]) -> Vec<String> {
+    after.iter().filter(|f| !before.contains(f)).cloned().collect()
+}
+
+/// Moves files a check left behind out of the way, into .consortium/leftovers/<stamp>/, keeping their
+/// paths, so nothing is lost if one was wanted. Returns the ones moved.
+pub fn set_aside(root: &Path, files: &[String]) -> Vec<String> {
+    let dest = root.join(".consortium/leftovers").join(backup_stamp("left"));
+    let mut moved = Vec::new();
+    for rel in files {
+        let Some(safe) = safe_rel(rel) else { continue };
+        let from = root.join(&safe);
+        if from.is_symlink() || !from.is_file() {
+            continue;
+        }
+        let to = dest.join(&safe);
+        if to.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && std::fs::rename(&from, &to).is_ok() {
+            moved.push(rel.clone());
+            // A folder the check made and left empty goes too.
+            let mut dir = from.parent();
+            while let Some(d) = dir.filter(|d| *d != root) {
+                if std::fs::remove_dir(d).is_err() {
+                    break;
+                }
+                dir = d.parent();
+            }
+        }
+    }
+    moved
+}
+
 pub fn list_files(root: &Path) -> Vec<String> {
     let mut out = Vec::new();
     walk(root, root, 0, &mut out);
@@ -2032,6 +2069,26 @@ mod tests {
         assert!(r.output.contains("lines 4") && r.output.contains("done"));
         let r = run_command(root, "python3 - << 'PY'".into()).await;
         assert!(r.output.starts_with("Not run"), "{}", r.output);
+    }
+
+    #[test]
+    fn leftovers_are_set_aside() {
+        let root = std::env::temp_dir().join(format!("consortium-left-{}", crate::data::new_id()));
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/main.rs"), "fn main() {}").unwrap();
+        let before = list_files(&root);
+        std::fs::write(root.join("todos.json"), "[]").unwrap();
+        std::fs::create_dir_all(root.join("out/deep")).unwrap();
+        std::fs::write(root.join("out/deep/x.txt"), "x").unwrap();
+        let left = leftovers(&before, &list_files(&root));
+        assert_eq!(left, vec!["todos.json".to_string(), "out/deep/x.txt".to_string()]);
+        assert_eq!(set_aside(&root, &left).len(), 2);
+        assert_eq!(list_files(&root), vec!["src/main.rs".to_string()]);
+        assert!(!root.join("out").exists(), "empty folders the check made go too");
+        let kept = std::fs::read_dir(root.join(".consortium/leftovers")).unwrap().next().unwrap().unwrap().path();
+        assert!(kept.join("todos.json").exists() && kept.join("out/deep/x.txt").exists());
+        assert!(complete_list(&before));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

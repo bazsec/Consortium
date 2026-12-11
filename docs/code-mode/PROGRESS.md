@@ -6,6 +6,12 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — #67 reviews leave no files behind
+- The app lists the project's files when a plan or code review starts; when it finishes, any new file (a review writes none) is moved to `.consortium/leftovers/<time>/` with its path kept, empty folders the check made are removed, and the review gets a line: "Moved 1 file the checks left in the project (todos.json) to .consortium/leftovers." Moved, not deleted, in case one was wanted. Skipped when the project is too big to list in full (500 files), so nothing past the cap is mistaken for new.
+- The note is added after the verdict is read (text after "[APPROVE]" once broke approval parsing).
+- Tested: leftovers found and set aside (nested folder too), originals kept under leftovers; 59 pass; app launches. The harness doesn't go through this path, so it hasn't run live.
+- Next: #68 blind diagnosis for bug-fix requests.
+
 ### 2026-12-11 — #60 a reviewer's idea is one click from where it was said
 - An open IDEA now has "Build next" and a dismiss button right on its chip under the reviewer's message (including "signs off" approvals), not only in the Decisions tab. "Build next" puts "Let's build Grok's idea next: …" in the message box (sending stays Brett's call) and marks it taken; dismissing marks it declined. Both update notes/IDEAS.md.
 - Found the plumbing was already there (the panel had both actions); the gap was that the idea sat in a tab nobody opens after an approval.

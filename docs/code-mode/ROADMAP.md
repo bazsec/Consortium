@@ -41,7 +41,7 @@ Status: todo / doing / done. Each item has a one-line test for "done".
 | 64 | A PROOF isn't confirmed to fail before the fix (reviewers skip running it) | done | The app runs each PROOF right after the review; one that already passes is flagged as not proving anything and isn't sent to the fix |
 | 65 | A reviewer's passing edge checks are thrown away | done | After an approval, the scripts the reviewer ran that passed are offered to the driver, who turns the useful ones into tests |
 | 66 | Tests are written by the same model that writes the code | done | For a new build, a reviewer writes acceptance tests from the plan first; the driver's build must pass them |
-| 67 | A reviewer's checks can leave files in the project (seen: a todos.json in the root from an edge check) | todo | Files a review's commands create that the build didn't write are noted and cleaned up after the review |
+| 67 | A reviewer's checks can leave files in the project (seen: a todos.json in the root from an edge check) | done | Files a review's commands create that the build didn't write are noted and cleaned up after the review |
 | 68 | One model's diagnosis of a bug goes unchecked | todo | For a "broken, fix it" request, a reviewer names the cause on its own before seeing the plan; a different cause is raised before code changes |
 | 69 | Bug fixes come without regression tests | todo | Each fixed bug gets a test that fails on the old code (checked like a PROOF), even for small changes |
 | 60 | A reviewer's IDEA that names a flaw is lost after approval | done | Offer it as a one-click follow-up fix |

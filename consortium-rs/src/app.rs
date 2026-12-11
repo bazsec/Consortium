@@ -142,6 +142,8 @@ struct Lookups {
     checked: bool,
     /// A fix already had the reviewers' PROOF scripts run.
     proved: bool,
+    /// For a review: the project's files when it started, to catch files its checks leave behind.
+    before: Option<Vec<String>>,
 }
 
 /// How the open project relates to git.
@@ -1527,7 +1529,9 @@ impl App {
                     r.waiting.insert(id.clone());
                 }
                 if looks_up {
-                    self.lookups.insert(id.clone(), Lookups { cue, turns: Vec::new(), rounds: 0, nudged: false, pressed: false, checked: false, proved: false });
+                    let before = (matches!(cue, Cue::Critique | Cue::ReviewCode) && !files.is_empty() && project::complete_list(&files))
+                        .then(|| files.clone());
+                    self.lookups.insert(id.clone(), Lookups { cue, turns: Vec::new(), rounds: 0, nudged: false, pressed: false, checked: false, proved: false, before });
                 }
                 self.activity.insert(id.clone(), (std::time::Instant::now(), Activity::Thinking));
                 id
@@ -1599,7 +1603,7 @@ impl App {
         {
             return task;
         }
-        self.lookups.remove(message_id);
+        let before = self.lookups.remove(message_id).and_then(|l| l.before);
         self.activity.remove(message_id);
         let was_painting = self.painting.remove(message_id);
         if let Some(e) = &error
@@ -1633,6 +1637,17 @@ impl App {
         }).and_then(|(provider, id)| {
             self.models.iter().find(|m| m.provider == provider && m.id == id).and_then(|m| m.price_in.zip(m.price_out))
         });
+        // A review writes no files, so anything new came from its checks: set it aside.
+        let cleared = match (&before, &folder) {
+            (Some(before), Some(folder)) => {
+                let now = project::list_files(folder);
+                if project::complete_list(&now) { project::set_aside(folder, &project::leftovers(before, &now)) } else { Vec::new() }
+            }
+            _ => Vec::new(),
+        };
+        if !cleared.is_empty() {
+            self.refresh_files();
+        }
         let Some((chat_id, message)) = self.find_message(message_id) else { return Task::none() };
         message.pending = false;
         if message.timestamp > 0 && message.author != Author::User {
@@ -1765,6 +1780,17 @@ impl App {
             Author::User => String::new(),
         };
         self.running.remove(message_id);
+        // Said after the verdict was read, so the note can't change it.
+        if !cleared.is_empty()
+            && let Some((_, message)) = self.find_message(message_id)
+        {
+            let n = cleared.len();
+            message.content.push_str(&format!(
+                "\n\n> Moved {} the checks left in the project ({}) to .consortium/leftovers.",
+                if n == 1 { "1 file".to_string() } else { format!("{n} files") },
+                cleared.join(", ")
+            ));
+        }
         if (pitched.is_some() || !idea_calls.is_empty())
             && let Some(chat) = self.chat_mut(&chat_id)
         {
