@@ -1,13 +1,13 @@
-# Plan: #60 A reviewer's IDEA that names a flaw becomes a follow-up
+# Plan: #67 Reviews leave no files behind
 
 ## Goal
-An approving reviewer's IDEA line is often a real improvement (seen: "mark a NEW BEST on the finish panel"). Today it's filed in notes/IDEAS.md and forgotten. After the approval, offer it as a one-click next request.
+Commands a reviewer runs (edge checks, PROOFs) don't leave files in the project. Seen: a todos.json in the root from an edge check.
 
 ## Approach
-- After an approval, take the IDEA lines from the approving reviews of this round.
-- Show them on the follow-up card (with the commit/keep cards): "Grok suggests: …  [Do it] [Not now]".
-- "Do it" sends it as the next request, credited to the reviewer.
+- Before a code review turn's first command, list the project's files (the app already lists them, skipping .consortium, target, node_modules, .git).
+- After the review turn finishes, any new file that no FILE/EDIT block wrote is a leftover: delete it (they're untracked and brand new, made in this turn) and note it in the chat: "Removed 1 file a check left behind: todos.json".
+- Only for review turns (reviewers don't write files there), never for build/fix turns.
 
 ## Tests
-- Unit: collecting IDEAs from the approving round.
-- Live: an approval with an IDEA produces the offer.
+- Unit: leftovers = after − before − written.
+- Live: the todo CLI review again.

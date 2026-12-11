@@ -6,6 +6,12 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — #60 a reviewer's idea is one click from where it was said
+- An open IDEA now has "Build next" and a dismiss button right on its chip under the reviewer's message (including "signs off" approvals), not only in the Decisions tab. "Build next" puts "Let's build Grok's idea next: …" in the message box (sending stays Brett's call) and marks it taken; dismissing marks it declined. Both update notes/IDEAS.md.
+- Found the plumbing was already there (the panel had both actions); the gap was that the idea sat in a tab nobody opens after an approval.
+- Tested: 58 pass; app launches. Not seen on screen.
+- Next: #67 clean up files a review's commands leave in the project.
+
 ### 2026-12-11 — twelfth audit (debugging failing tests)
 - Two planted bugs in a Python paging module found from the plan alone and fixed in two lines, 23 s; all my hand edge checks pass. On a par with Claude Code / Codex. Gaps: no regression tests for the fixed bugs (#69); a second model never checks the diagnosis (#68, a multi-model idea).
 - Next: #60.

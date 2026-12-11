@@ -1147,7 +1147,7 @@ fn earlier_rounds<'a>(m: &'a ChatMessage, open: bool, p: Pal) -> Element<'a, Mes
 
 /// The idea a reviewer pitched in this message, and where it stands.
 fn idea_chip<'a>(chat: &'a Chat, m: &ChatMessage, p: Pal) -> Option<Element<'a, Message>> {
-    let idea = chat.project.ideas.iter().find(|i| i.source == m.id)?;
+    let (index, idea) = chat.project.ideas.iter().enumerate().find(|(_, i)| i.source == m.id)?;
     let tint = idea_color(idea.status, p);
     let mut line = row![
         style::icon(Icon::Sparkles, 13.0, tint),
@@ -1162,6 +1162,22 @@ fn idea_chip<'a>(chat: &'a Chat, m: &ChatMessage, p: Pal) -> Option<Element<'a, 
                 .padding([1, 7])
                 .style(style::badge(Color { a: 0.16, ..tint }, tint)),
         );
+    } else if !m.pending {
+        // One click from where it was said: build it next, or drop it.
+        use crate::app::IdeaAction;
+        line = line
+            .push(
+                button(text("Build next").size(11.5))
+                    .padding([2, 8])
+                    .style(style::secondary(p))
+                    .on_press(Message::Idea(index, IdeaAction::BuildNext)),
+            )
+            .push(
+                button(style::icon(Icon::X, 11.0, p.faint))
+                    .padding([3, 5])
+                    .style(style::ghost(p))
+                    .on_press(Message::Idea(index, IdeaAction::Drop)),
+            );
     }
     Some(container(line).padding([6, 10]).style(style::panel(p, 10.0)).into())
 }
