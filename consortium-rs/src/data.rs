@@ -589,6 +589,35 @@ pub struct ChatMessage {
     /// In Code mode: which step of the review loop this message is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stage: Option<Stage>,
+    /// In Code mode: project files this reply wrote.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
+    /// In Code mode: what this reply looked up first ("Read src/main.rs").
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub looked: Vec<String>,
+    /// In Code mode: how to undo this reply's file changes, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<Change>,
+    /// Its file changes were rolled back.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub undone: bool,
+}
+
+/// One file a reply changed, and how to put it back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Change {
+    /// Relative to the project folder.
+    pub path: String,
+    /// Where the earlier version was copied (relative to the project), or
+    /// None if the reply created the file.
+    pub backup: Option<String>,
+    /// Where the version this reply wrote was copied, for its diff.
+    #[serde(default)]
+    pub after: Option<String>,
+    #[serde(default)]
+    pub added: u32,
+    #[serde(default)]
+    pub removed: u32,
 }
 
 /// Chat mode is a conversation; Code mode is a project the models check
@@ -609,6 +638,14 @@ pub enum Stage {
     Approve,
     Response,
     Final,
+    /// The driver writes the code.
+    Build,
+    /// A reviewer checks the code that was written.
+    CodeReview,
+    /// The driver fixes what the code review found.
+    Fix,
+    /// A reviewer says the code must not be kept as it is.
+    Block,
 }
 
 impl Stage {
@@ -619,6 +656,10 @@ impl Stage {
             Stage::Approve => "Approves",
             Stage::Response => "Answers the review",
             Stage::Final => "Final plan",
+            Stage::Build => "Build",
+            Stage::CodeReview => "Code review",
+            Stage::Fix => "Fixes",
+            Stage::Block => "Blocks",
         }
     }
 }
@@ -680,6 +721,12 @@ pub struct Project {
     pub decisions: Vec<Decision>,
     #[serde(default)]
     pub question: Option<Question>,
+    /// Commands the human chose to "always allow" ("cargo test").
+    #[serde(default)]
+    pub allowed: Vec<String>,
+    /// Reviewers still blocking the code after the fix rounds: (who, why).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocked: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

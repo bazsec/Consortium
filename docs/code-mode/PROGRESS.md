@@ -1,0 +1,80 @@
+# Progress
+
+## Waiting on Brett
+- Publish roadmap #1–#4 (build step, edits, lookups, commands) as **v005**? Built and tested on the Mac Studio, not released, and the new cards haven't been checked on screen.
+
+## Log (newest first)
+
+### 2026-12-11 — #27 show what a pending reply is doing
+- Pending replies now say what they're doing: Thinking, Writing, Running `cmd`, or Waiting for your OK. Elapsed time appears after 5 s ("Running node --test · 12s", "· 2m 15s").
+- In Code mode the header's Live pill names the step: Planning, Reviewing the plan, Settling the plan, Building, Reviewing the code, Fixing.
+- Tested: unit test for the labels and time format. Builds.
+- Not yet checked on screen.
+- Next: #26, keep every round of a reply's text visible.
+
+### 2026-12-11 — #8 reviewers can block
+- Code review now has three answers: approve, numbered points to fix, or `[BLOCK]` with reasons for code that doesn't run, breaks what worked, is unsafe or ignores the plan. Blocks show a red "Blocks" badge.
+- Blocked code is fixed and then reviewed again, up to 2 fix rounds. If it's still blocked, the loop stops and a card shows who blocks and why, with **Fix again**, **Keep it anyway** (logged as a decision) and **Undo this step**. Typing a new message also clears it.
+- Tested: unit test for parsing blocks. Live: Grok reviewed deliberately broken code (syntax error, wrong script path, no game loop, module not loaded as a module) and blocked it, naming all four problems. Earlier audit runs show good code still gets approved.
+- Not yet checked on screen: badge and card.
+- Next: #27, show elapsed time and what a pending reply is doing.
+
+### 2026-12-11 — Audit (second)
+- Ran the whole pipeline live on a new snake-game project (ChatGPT driving, Grok reviewing): see AUDIT.md. Works end to end: review improved the plan, the build passed its own tests, review approved.
+- Fixed on the spot: projects using Node's built-in test runner (`*.test.js`) are now checked with `node --test` (#28).
+- Added #26, #27, #29.
+- Next: #8, reviewers can block a change.
+
+### 2026-12-11 — #7 diffs
+- Each saved file in the chat now shows `new`, `+N` and `−N`. Clicking it opens a diff in the side panel: green added lines, red removed lines, unchanged runs folded to 3 lines of context, with "Open file" to see the whole file.
+- How: every write also keeps the version it wrote (`.consortium/history/<stamp>/after/…`), so a step's diff stays correct even after later steps change the file. When one reply writes a file several times (edit, test, fix), the chat shows original → final.
+- Older replies, from before this change, open the file instead.
+- Tested: unit tests for the diff (change, insert, delete, new file, identical, folding) and for recorded counts and diffs on real writes.
+- Not yet checked on screen.
+- Next: audit (due: 4 items since the last one), then #8 reviewers can block.
+
+### 2026-12-11 — #22 streaming command output
+- Command output now streams into the Terminal tab as it arrives (stdout and stderr together, in order). The model still gets the final output in one piece (last 12 KB).
+- Fixed: Stop and the 3-minute timeout used to kill only the shell, so a test runner or background process it started could keep running. Each command now runs in its own process group, and the whole group is killed.
+- Tested: unit tests that output arrives in pieces while the command runs, and that a background child process doesn't outlive Stop.
+- Not yet checked on screen.
+- Next: #7, a readable diff for every change.
+
+### 2026-12-11 — #20 safe default commands, #21 visible rules
+- Commands that only read or syntax-check run without asking: ls, cat, head, tail, wc, pwd, file, stat, grep, rg, find (without -exec/-delete/-ok), node --check, python3 -m py_compile, git status/diff/log/show. Never when compound (`;`, `&&`, `|`, redirects, `$(…)`), and never with an absolute path, `~`, `..` or `$` in the arguments, so an auto-allowed `cat` can't read files outside the project (like the app's own settings file with the API keys). Tests and builds still ask once, since they run project code.
+- Also fixed: READ followed symlinks out of the project. It now refuses any path whose real location is outside the folder.
+- The Terminal tab now shows the "Always allowed here" rules, each with an × to remove it.
+- Tested: unit tests for safe vs unsafe commands (including `cat ~/…`, `cat /etc/hosts`, `ls ../..`, `grep … $HOME`, `find -delete`, redirects and `&&`).
+- Not yet checked on screen: the rules row in the Terminal tab.
+- Next: #22, stream command output into the Terminal tab line by line.
+
+### 2026-12-11 — #6 checkpoints and undo
+- Every file a reply writes is recorded on that reply: its path and where the earlier version was backed up (or that the reply created it). Backups now go to a unique `.consortium/history/<time>-<id>/` folder per write, so two writes in the same second can't clobber each other.
+- **Undo** on a reply's "Saved N files" card rolls back that reply and every later one, newest first: earlier versions come back and files the steps created are removed. The current versions are backed up to a `…-before-undo` folder first, so an undo can be recovered by hand. Undone replies show "Undone", and a note in the chat tells the models the files went back.
+- Tested: unit test writing over two steps (an overwrite and a new file), undoing both, checking the original content is back, the new file is gone and the pre-undo backup exists.
+- Not yet checked on screen: the Undo button.
+- Next: #20, a safe default allow-list so read-only checks don't need a click, with rules visible and removable (#21).
+
+### 2026-12-11 — #5 run and verify, audit
+- **#5 Run and verify:** the app detects each project's check (cargo test, npm test / npm run build, go test, python3 -m unittest, godot --headless, or `node --check` on every JS file). Build and Fix prompts tell the driver to RUN it after writing files, fix failures and re-run, at most 3 tries, and say whether it passed. Code reviewers now see the latest 3 command results and may READ or RUN themselves.
+  - Fixed along the way: two replies asking to run commands at the same time used to overwrite each other (the first got stuck). Requests now queue per chat, and an "Always allow" also releases other waiting requests it covers.
+  - Tested: unit test for check detection (empty, JS, Python, npm, Cargo). Live: asked ChatGPT only to "add a median function"; it also fixed the hidden average() bug, ran the tests itself and reported all 4 passing, in one reply.
+- **Audit** (see AUDIT.md): added #20–#24.
+- Not yet checked on screen: permission card, Terminal tab.
+- Next: #6 checkpoints and undo.
+
+### 2026-12-11 — #2 edits, #3 lookups, #4 commands
+- **#2 Edits:** the driver can send `EDIT:` blocks with SEARCH/REPLACE pairs instead of whole files. Exact match first, then a whitespace-tolerant line match; a SEARCH that's missing or appears twice is refused and reported back. All or nothing per file; backups as before.
+  - Tested: unit tests (exact, whitespace-tolerant, ambiguous, missing, several pairs, edit on a missing file). Live: ChatGPT added pause-on-P to the game with one EDIT block (2 KB reply vs a 4.5 KB file).
+- **#3 Lookups:** any Code mode reply can ask `READ:`, `SEARCH:` or `LIST:`; the app answers and the same reply carries on (up to 8 rounds). The chat shows what it looked at ("Read index.html").
+  - Tested: unit tests for parsing (ignores lines inside code blocks) and for each lookup. Live: Grok read index.html, then wrote a plan naming the real functions. On one run Grok said it would look but didn't ask (roadmap #18).
+- **#4 Commands:** `RUN:` asks to run a shell command in the project folder. The human gets an Allow once / Always allow / Don't run card. "Always allow" saves a rule per chat ("cargo test"); compound commands and risky ones (rm, sudo, curl, git push, …) are always asked about. 3-minute timeout, last 12 KB of output kept. A new Terminal tab in the side panel shows every command and its output. Stop ends running commands.
+  - Files written in the same reply are saved *before* lookups run, so a reply can edit and then re-run the tests.
+  - Tested: unit tests for allow rules and the runner. Live: ChatGPT ran failing Python tests, read the code, fixed it with an edit, re-ran the tests (pass) and finished, all in one reply.
+- Not yet checked on screen: the permission card and Terminal tab layout.
+- Next: #5, wire the run-and-verify loop into Build: after the code review/fix, the driver runs the project's tests or build itself.
+
+### 2026-12-11 — Loop started
+- Set up `docs/code-mode/` (ROADMAP, PLAN, PROGRESS, DECISIONS, AUDIT).
+- Roadmap #1 (driver writes files, code review, fixes) was finished before the loop started: live-tested with ChatGPT building a small game and Grok reviewing it.
+- Next: #2 search/replace edits.

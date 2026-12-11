@@ -5,6 +5,7 @@ use crate::data::{Author, Chat, Decision, ModelKind, Participant, Question, Stag
 
 pub const SILENCE: &str = "[SILENCE]";
 pub const APPROVE: &str = "[APPROVE]";
+pub const BLOCK: &str = "[BLOCK]";
 
 /// What a model is asked to do on its turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,6 +22,12 @@ pub enum Cue {
     Respond,
     /// Code mode, driver: restate the plan after the human decided.
     Settle,
+    /// Code mode, driver: write the code into the project folder.
+    Build,
+    /// Code mode, reviewer: check the code that was just written.
+    ReviewCode,
+    /// Code mode, driver: fix what the code review found.
+    Fix,
 }
 
 impl Cue {
@@ -31,7 +38,15 @@ impl Cue {
             Cue::Critique => Some(Stage::Critique),
             Cue::Respond => Some(Stage::Response),
             Cue::Settle => Some(Stage::Final),
+            Cue::Build => Some(Stage::Build),
+            Cue::ReviewCode => Some(Stage::CodeReview),
+            Cue::Fix => Some(Stage::Fix),
         }
+    }
+
+    /// Turns whose replies carry whole files.
+    pub fn writes_files(self) -> bool {
+        matches!(self, Cue::Build | Cue::Fix)
     }
 }
 const HISTORY_LIMIT: usize = 40;
@@ -94,8 +109,9 @@ fn code_system_prompt(chat: &Chat, me: &Participant, user_name: &str, user_bio: 
     let reviewers: Vec<String> = chat.reviewers().iter().map(|p| p.name.clone()).collect();
     let role = if driver == me.name {
         format!(
-            "You are the driver: you plan the work and (later) write the code. {} review your plans. \
-             Take their points seriously: adopt what's better, and push back with a reason when you disagree.",
+            "You are the driver: you plan the work and write the code, which the app saves into the project \
+             folder. {} review your plans and your code. Take their points seriously: adopt what's better, and \
+             push back with a reason when you disagree.",
             if reviewers.is_empty() { "No one else".to_string() } else { reviewers.join(", ") }
         )
     } else {
@@ -126,6 +142,21 @@ fn code_system_prompt(chat: &Chat, me: &Participant, user_name: &str, user_bio: 
         }
         None => prompt.push_str("\n\nNo project folder is chosen yet, so this is planning only."),
     }
+    if chat.project.folder.is_some() {
+        prompt.push_str(
+            "\n\nYou can look things up in the project before answering. Put any of these on their own lines, \
+             then stop; the app replies with the results and you carry on:\n\
+             READ: path/to/file\n\
+             SEARCH: text to find in every file\n\
+             LIST: folder (or LIST: . for everything)\n\
+             RUN: a shell command to run in the project folder (build, test, run a script or a linter); \
+             commands run in zsh on macOS, so use python3, not python\n\
+             The human approves each command before it runs, and its output comes back to you. Use short, \
+             non-interactive commands that finish on their own (no dev servers or watchers). Ask only for what \
+             you need (at most 6 at a time). FILE and EDIT blocks in the same reply are saved before the \
+             lookups run, so you can change code and then RUN a test to check it.",
+        );
+    }
     if !chat.project.decisions.is_empty() {
         prompt.push_str("\n\nDecisions made so far (stick to them unless the human changes them):");
         for d in chat.project.decisions.iter().rev().take(30).rev() {
@@ -138,7 +169,49 @@ fn code_system_prompt(chat: &Chat, me: &Participant, user_name: &str, user_bio: 
     prompt
 }
 
-fn cue_note(chat: &Chat, cue: Cue) -> Option<String> {
+const FILE_FORMAT: &str = "The app saves your changes into the project folder. For a new file, or one you're \
+mostly rewriting, write the whole file (no \"rest unchanged\" placeholders):\n\n\
+FILE: path/from/project/root.ext\n\
+```language\n\
+the entire file\n\
+```\n\n\
+To change part of an existing file, use an edit instead. SEARCH must copy the current lines exactly \
+(enough of them to be unique); several pairs can go in one block:\n\n\
+EDIT: path/from/project/root.ext\n\
+````\n\
+<<<<<<< SEARCH\n\
+the exact current lines\n\
+=======\n\
+the new lines\n\
+>>>>>>> REPLACE\n\
+````\n\n\
+Prefer edits for small changes to big files. Use a fence of four backticks for a file that itself contains \
+triple backticks. If an earlier edit was reported as not applied, redo it against the current file.";
+
+fn with_code(note: String, code: &str) -> String {
+    if code.trim().is_empty() {
+        format!("{note}\n\nThe project folder is empty so far.")
+    } else {
+        format!("{note}\n\nThe project's current files:\n\n{code}")
+    }
+}
+
+/// How the driver should check its own work before it finishes.
+fn verify_note(chat: &Chat) -> String {
+    let check = chat.project.folder.as_deref().and_then(crate::project::detect_check);
+    let how = match check {
+        Some(cmd) => format!("RUN `{cmd}`"),
+        None => "RUN the quickest real check this project has (its tests, a build, or a syntax check such as \
+                 `node --check file.js` or `python3 -m py_compile file.py`), or skip this if there's nothing to run"
+            .into(),
+    };
+    format!(
+        " Then check your work: in the same reply, after the files, {how}. If it fails, fix the problem with \
+         EDIT or FILE blocks and run it again, at most 3 tries. Say in one line whether the check passed."
+    )
+}
+
+fn cue_note(chat: &Chat, cue: Cue, code: &str) -> Option<String> {
     let driver = chat.driver().map(|d| d.name.clone()).unwrap_or_else(|| "the driver".into());
     Some(match cue {
         Cue::Reply => return None,
@@ -167,6 +240,39 @@ fn cue_note(chat: &Chat, cue: Cue) -> Option<String> {
         Cue::Settle => "(Moderator: the human has decided. Restate the final plan in a few short bullet points, \
              reflecting every decision so far. No code yet.)"
             .into(),
+        Cue::Build => with_code(
+            format!(
+                "(Moderator: the plan is agreed, so now build it. Start with two or three sentences on what this \
+                 step builds. {FILE_FORMAT} If the whole plan is too big for one reply, build the next milestone \
+                 that runs on its own and keep the reply under about 1,500 lines of code; the human can ask you \
+                 to keep going.{verify} After the files, say in one line how to run it, then end with one line: \
+                 `NEXT: <what's left to build>`, or `NEXT: nothing` once the plan is complete.)",
+                verify = verify_note(chat),
+            ),
+            code,
+        ),
+        Cue::ReviewCode => with_code(
+            format!(
+                "(Moderator: {driver} just wrote the code below. Review it on your own, against the agreed plan. \
+                 Check it would really run: missing files, wrong paths or imports, undefined names, logic bugs, \
+                 and anything the plan needs that's missing. If command results are included, a failing check is \
+                 a problem to raise; you may also READ files or RUN a check yourself. Then answer one of three \
+                 ways. If it's good as it is, reply with exactly {APPROVE} and nothing else. If it has problems \
+                 worth fixing, list at most 4 numbered problems, each naming the file and what to change. If it \
+                 must not be kept as it is (it doesn't run, it breaks what worked, it does something unsafe, or it \
+                 ignores the plan), start your reply with {BLOCK}, then the numbered reasons. Block only for \
+                 serious problems. No praise, no style nits.)"
+            ),
+            code,
+        ),
+        Cue::Fix => with_code(
+            format!(
+                "(Moderator: fix what the code reviewers found. For each point, one line: fixed, or not and why. \
+                 Then write the files you change. {FILE_FORMAT}{verify} End with the `NEXT:` line as before.)",
+                verify = verify_note(chat),
+            ),
+            code,
+        ),
     })
 }
 
@@ -213,8 +319,9 @@ pub fn build_request(
     user_bio: &str,
     cue: Cue,
     files: &[String],
+    code: &str,
 ) -> ChatRequest {
-    let code = chat.workspace == Workspace::Code;
+    let code_mode = chat.workspace == Workspace::Code;
     let history: Vec<_> = chat.messages.iter().filter(|m| !m.pending && !m.error).collect();
     let history = &history[history.len().saturating_sub(HISTORY_LIMIT)..];
     let image_cutoff = history.len().saturating_sub(IMAGE_HISTORY);
@@ -232,6 +339,8 @@ pub fn build_request(
             Author::Model { provider, model_id, .. } if *provider == me.provider && *model_id == me.model_id => {
                 let text = if m.content.is_empty() && !m.images.is_empty() {
                     "(I made an image for this.)".to_string()
+                } else if !m.files.is_empty() {
+                    format!("{}\n(Wrote: {})", m.content, m.files.join(", "))
                 } else {
                     m.content.clone()
                 };
@@ -241,7 +350,11 @@ pub fn build_request(
                 (Role::User, format!("[{name}]: (shared a generated image)"))
             }
             Author::Model { name, .. } => match m.stage {
-                Some(stage) if code => (Role::User, format!("[{name} — {}]: {}", stage.label(), m.content)),
+                Some(stage) if code_mode && !m.files.is_empty() => (
+                    Role::User,
+                    format!("[{name} — {}]: {}\n(Wrote: {})", stage.label(), m.content, m.files.join(", ")),
+                ),
+                Some(stage) if code_mode => (Role::User, format!("[{name} — {}]: {}", stage.label(), m.content)),
                 _ => (Role::User, format!("[{name}]: {}", m.content)),
             },
         };
@@ -261,8 +374,8 @@ pub fn build_request(
         }
     }
 
-    let note = cue_note(chat, cue).or_else(|| {
-        turns.last().is_none_or(|t| t.role == Role::Assistant).then(|| cue_note(chat, Cue::Discuss)).flatten()
+    let note = cue_note(chat, cue, code).or_else(|| {
+        turns.last().is_none_or(|t| t.role == Role::Assistant).then(|| cue_note(chat, Cue::Discuss, code)).flatten()
     });
     if let Some(note) = note {
         match turns.last_mut() {
@@ -275,7 +388,7 @@ pub fn build_request(
     }
 
     ChatRequest {
-        system: if code {
+        system: if code_mode {
             code_system_prompt(chat, me, user_name, user_bio, files)
         } else {
             system_prompt(chat, me, user_name, user_bio)
@@ -348,6 +461,12 @@ pub fn parse_response(raw: &str, now: i64) -> (String, Vec<Decision>, Option<Que
         }
     }
     (prose.trim().to_string(), decisions, question)
+}
+
+/// A reviewer's reply that blocks the code: Some(the reasons) or None.
+pub fn blocking(text: &str) -> Option<String> {
+    let t = text.trim().trim_start_matches(['*', '#', ' ']);
+    t.strip_prefix(BLOCK).map(|rest| rest.trim_start_matches([':', '*', ' ']).trim().to_string())
 }
 
 /// A reviewer's reply that signs off on the plan: Some(any note) or None.
@@ -489,6 +608,14 @@ mod tests {
     }
 
     #[test]
+    fn blocks() {
+        assert_eq!(blocking("[BLOCK] 1. It doesn't run.").as_deref(), Some("1. It doesn't run."));
+        assert_eq!(blocking("**[BLOCK]**: broken").as_deref(), Some("broken"));
+        assert_eq!(blocking("1. Fix the import."), None);
+        assert_eq!(blocking("[APPROVE]"), None);
+    }
+
+    #[test]
     fn silence() {
         assert!(is_silence(" [SILENCE] "));
         assert!(!is_silence("I agree"));
@@ -529,6 +656,7 @@ mod live_review {
             error: false,
             pending: false,
             stage: Some(stage),
+            files: vec![], looked: vec![], changes: vec![], undone: false,
         });
     }
 
@@ -544,10 +672,10 @@ mod live_review {
         chat.messages.push(ChatMessage {
             id: "u".into(), author: Author::User,
             content: "Let's build a small space shooter that runs in the browser: one HTML file, keyboard controls, waves of enemies and a score.".into(),
-            images: vec![], timestamp: 0, error: false, pending: false, stage: None,
+            images: vec![], timestamp: 0, error: false, pending: false, stage: None, files: vec![], looked: vec![], changes: vec![], undone: false,
         });
         let ask = |chat: &Chat, me: &Participant, cue: Cue| {
-            let mut req = build_request(chat, me, "Brett", "", cue, &[]);
+            let mut req = build_request(chat, me, "Brett", "", cue, &[], "");
             req.max_tokens = Some(16000);
             let key = s.key(me.provider).to_string();
             let (p, m) = (me.provider, me.model_id.clone());
@@ -587,5 +715,400 @@ mod live_review {
             println!("===== QUESTION {question:?}");
             assert!(!decisions.is_empty() || question.is_some(), "no DECISIONS block parsed:\n{raw}");
         }
+    }
+}
+
+#[cfg(test)]
+mod live_build {
+    use super::*;
+    use crate::data::{ChatMessage, Effort, Provider, Workspace};
+
+    /// cargo test live_build_loop -- --ignored --nocapture   (OUT=/some/empty/dir)
+    #[tokio::test]
+    #[ignore]
+    async fn live_build_loop() {
+        let s = crate::data::Store::open().load_settings();
+        let part = |provider, id: &str, name: &str| Participant {
+            provider, effort: Effort::Low, model_id: id.into(), name: name.into(),
+            kind: ModelKind::Chat, vision: true, enabled: true, color: 0,
+        };
+        let driver = part(Provider::OpenAI, "gpt-6.2-astra", "ChatGPT");
+        let reviewer = part(Provider::Xai, "grok-4.7", "Grok");
+        let root = std::path::PathBuf::from(std::env::var("OUT").expect("OUT"));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut chat = Chat::new(vec![driver.clone(), reviewer.clone()]);
+        chat.workspace = Workspace::Code;
+        chat.project.folder = Some(root.clone());
+        let msg = |author: Author, stage, content: &str| ChatMessage {
+            id: crate::data::new_id(), author, content: content.into(), images: vec![], timestamp: 0,
+            error: false, pending: false, stage, files: vec![], looked: vec![], changes: vec![], undone: false,
+        };
+        let as_model = |p: &Participant| Author::Model { provider: p.provider, model_id: p.model_id.clone(), name: p.name.clone(), color: 0 };
+        chat.messages.push(msg(Author::User, None, "Build a tiny browser game: a single index.html with a canvas where you dodge falling blocks with the arrow keys, with a score and game over screen."));
+        chat.messages.push(msg(as_model(&driver), Some(Stage::Plan), "Plan: one index.html with inline JS and a canvas. Player square moves left/right with arrow keys; blocks spawn at the top at increasing speed; collision ends the game; score counts survived seconds; press Space to restart."));
+        chat.messages.push(msg(as_model(&reviewer), Some(Stage::Approve), ""));
+
+        let ask = |chat: &Chat, me: &Participant, cue: Cue| {
+            let files = crate::project::list_files(&root);
+            let code = crate::project::snapshot(&root);
+            let mut req = build_request(chat, me, "Brett", "", cue, &files, &code);
+            req.max_tokens = Some(32000);
+            let key = s.key(me.provider).to_string();
+            let (p, m) = (me.provider, me.model_id.clone());
+            async move {
+                use futures::StreamExt;
+                let mut text = String::new();
+                let mut stream = std::pin::pin!(crate::api::stream_chat(p, key, m, req));
+                while let Some(ev) = stream.next().await {
+                    match ev {
+                        crate::api::StreamEvent::Delta(d) => text.push_str(&d),
+                        crate::api::StreamEvent::Done => break,
+                        crate::api::StreamEvent::Failed(e) => return Err(e),
+                    }
+                }
+                Ok::<String, String>(text)
+            }
+        };
+
+        let raw = final_text(&ask(&chat, &driver, Cue::Build).await.expect("build"));
+        let (prose, files, cut) = crate::project::parse_files(&raw);
+        let (written, refused) = crate::project::write_files(&root, &files);
+        println!("===== BUILD prose\n{prose}\n===== wrote {written:?} refused {refused:?} cut {cut:?}");
+        assert!(!written.is_empty(), "no files written");
+        let mut m = msg(as_model(&driver), Some(Stage::Build), &prose);
+        m.files = written;
+        chat.messages.push(m);
+
+        let review = final_text(&ask(&chat, &reviewer, Cue::ReviewCode).await.expect("review"));
+        println!("===== CODE REVIEW (Grok)\n{review}\n");
+        if approval(&review).is_none() {
+            chat.messages.push(msg(as_model(&reviewer), Some(Stage::CodeReview), &review));
+            let raw = final_text(&ask(&chat, &driver, Cue::Fix).await.expect("fix"));
+            let (prose, files, cut) = crate::project::parse_files(&raw);
+            let (written, refused) = crate::project::write_files(&root, &files);
+            println!("===== FIX prose\n{prose}\n===== wrote {written:?} refused {refused:?} cut {cut:?}");
+        }
+    }
+
+    /// cargo test live_edit -- --ignored --nocapture   (OUT=folder with the built game)
+    #[tokio::test]
+    #[ignore]
+    async fn live_edit() {
+        let s = crate::data::Store::open().load_settings();
+        let driver = Participant {
+            provider: Provider::OpenAI, effort: Effort::Low, model_id: "gpt-6.2-astra".into(), name: "ChatGPT".into(),
+            kind: ModelKind::Chat, vision: true, enabled: true, color: 0,
+        };
+        let root = std::path::PathBuf::from(std::env::var("OUT").expect("OUT"));
+        let before = std::fs::read_to_string(root.join("index.html")).unwrap();
+        let mut chat = Chat::new(vec![driver.clone()]);
+        chat.workspace = Workspace::Code;
+        chat.project.folder = Some(root.clone());
+        chat.messages.push(ChatMessage {
+            id: "u".into(), author: Author::User, content: "Small change: add pausing with the P key (show PAUSED in the middle). Use edits, don't rewrite the file.".into(),
+            images: vec![], timestamp: 0, error: false, pending: false, stage: None, files: vec![], looked: vec![], changes: vec![], undone: false,
+        });
+        let files = crate::project::list_files(&root);
+        let code = crate::project::snapshot(&root);
+        let mut req = build_request(&chat, &driver, "Brett", "", Cue::Build, &files, &code);
+        req.max_tokens = Some(32000);
+        use futures::StreamExt;
+        let mut text = String::new();
+        let mut stream = std::pin::pin!(crate::api::stream_chat(driver.provider, s.key(driver.provider).to_string(), driver.model_id.clone(), req));
+        while let Some(ev) = stream.next().await {
+            match ev {
+                crate::api::StreamEvent::Delta(d) => text.push_str(&d),
+                crate::api::StreamEvent::Done => break,
+                crate::api::StreamEvent::Failed(e) => panic!("{e}"),
+            }
+        }
+        let raw = final_text(&text);
+        let (prose, blocks, cut) = crate::project::parse_files(&raw);
+        println!("===== reply chars {} | blocks {:?} | cut {cut:?}", raw.len(), blocks.iter().map(|b| (&b.path, b.edit)).collect::<Vec<_>>());
+        let (written, refused) = crate::project::write_files(&root, &blocks);
+        println!("===== prose\n{prose}\n===== wrote {written:?} refused {refused:?}");
+        let after = std::fs::read_to_string(root.join("index.html")).unwrap();
+        println!("===== file {} -> {} chars, mentions PAUSED: {}", before.len(), after.len(), after.contains("PAUSED"));
+        assert!(blocks.iter().any(|b| b.edit), "driver didn't use an edit");
+        assert!(after.contains("PAUSED"));
+    }
+
+    /// cargo test live_lookups -- --ignored --nocapture   (OUT=folder with the built game)
+    #[tokio::test]
+    #[ignore]
+    async fn live_lookups() {
+        let s = crate::data::Store::open().load_settings();
+        let driver = Participant {
+            provider: Provider::Xai, effort: Effort::Low, model_id: "grok-4.7".into(), name: "Grok".into(),
+            kind: ModelKind::Chat, vision: true, enabled: true, color: 0,
+        };
+        let root = std::path::PathBuf::from(std::env::var("OUT").expect("OUT"));
+        let mut chat = Chat::new(vec![driver.clone()]);
+        chat.workspace = Workspace::Code;
+        chat.project.folder = Some(root.clone());
+        chat.messages.push(ChatMessage {
+            id: "u".into(), author: Author::User, content: "Plan how to add a best score saved between sessions. Look at the actual code first so the plan names the real functions and variables.".into(),
+            images: vec![], timestamp: 0, error: false, pending: false, stage: None, files: vec![], looked: vec![], changes: vec![], undone: false,
+        });
+        let files = crate::project::list_files(&root);
+        let base = build_request(&chat, &driver, "Brett", "", Cue::Plan, &files, "");
+        let mut extra: Vec<Turn> = Vec::new();
+        for round in 0..4 {
+            let mut req = base.clone();
+            req.turns.extend(extra.iter().cloned());
+            req.max_tokens = Some(8000);
+            use futures::StreamExt;
+            let mut text = String::new();
+            let mut stream = std::pin::pin!(crate::api::stream_chat(driver.provider, s.key(driver.provider).to_string(), driver.model_id.clone(), req));
+            while let Some(ev) = stream.next().await {
+                match ev {
+                    crate::api::StreamEvent::Delta(d) => text.push_str(&d),
+                    crate::api::StreamEvent::Done => break,
+                    crate::api::StreamEvent::Failed(e) => panic!("{e}"),
+                }
+            }
+            let raw = final_text(&text);
+            let asked = crate::project::parse_lookups(&raw);
+            println!("===== round {round}: asked {asked:?}\n--- raw ---\n{text:?}");
+            if asked.is_empty() {
+                println!("===== FINAL PLAN\n{raw}");
+                assert!(round > 0, "never looked anything up");
+                return;
+            }
+            let results: Vec<String> = asked.iter().map(|l| crate::project::run_lookup(&root, l).1).collect();
+            extra.push(Turn { role: Role::Assistant, text: raw, images: vec![] });
+            extra.push(Turn { role: Role::User, text: format!("(App: here's what you asked for. Carry on.)\n\n{}", results.join("\n\n")), images: vec![] });
+        }
+        panic!("kept looking things up");
+    }
+
+    /// cargo test live_run_fix -- --ignored --nocapture   (OUT=an empty folder)
+    #[tokio::test]
+    #[ignore]
+    async fn live_run_fix() {
+        let s = crate::data::Store::open().load_settings();
+        let driver = Participant {
+            provider: Provider::OpenAI, effort: Effort::Low, model_id: "gpt-6.2-astra".into(), name: "ChatGPT".into(),
+            kind: ModelKind::Chat, vision: true, enabled: true, color: 0,
+        };
+        let root = std::path::PathBuf::from(std::env::var("OUT").expect("OUT"));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("calc.py"), "def average(xs):\n    if not xs:\n        return 0\n    return sum(xs) / len(xs) + 1\n\n\ndef clamp(x, lo, hi):\n    return max(lo, min(x, hi))\n").unwrap();
+        std::fs::write(root.join("test_calc.py"), "import unittest\nfrom calc import average, clamp\n\n\nclass T(unittest.TestCase):\n    def test_average(self):\n        self.assertEqual(average([1, 2, 3]), 2)\n\n    def test_empty(self):\n        self.assertEqual(average([]), 0)\n\n    def test_clamp(self):\n        self.assertEqual(clamp(5, 0, 3), 3)\n\n    def test_median(self):\n        from calc import median\n        self.assertEqual(median([3, 1, 2]), 2)\n        self.assertEqual(median([4, 1, 2, 3]), 2.5)\n\n\nif __name__ == '__main__':\n    unittest.main()\n").unwrap();
+        let mut chat = Chat::new(vec![driver.clone()]);
+        chat.workspace = Workspace::Code;
+        chat.project.folder = Some(root.clone());
+        chat.messages.push(ChatMessage {
+            id: "u".into(), author: Author::User, content: std::env::var("MSG").unwrap_or_else(|_| "The tests are failing. Run them, find the bug and fix it.".into()),
+            images: vec![], timestamp: 0, error: false, pending: false, stage: None, files: vec![], looked: vec![], changes: vec![], undone: false,
+        });
+        let files = crate::project::list_files(&root);
+        let base = build_request(&chat, &driver, "Brett", "", Cue::Build, &files, &crate::project::snapshot(&root));
+        let mut extra: Vec<Turn> = Vec::new();
+        let mut raw = String::new();
+        for round in 0..5 {
+            let mut req = base.clone();
+            req.turns.extend(extra.iter().cloned());
+            req.max_tokens = Some(16000);
+            use futures::StreamExt;
+            let mut text = String::new();
+            let mut stream = std::pin::pin!(crate::api::stream_chat(driver.provider, s.key(driver.provider).to_string(), driver.model_id.clone(), req));
+            while let Some(ev) = stream.next().await {
+                match ev {
+                    crate::api::StreamEvent::Delta(d) => text.push_str(&d),
+                    crate::api::StreamEvent::Done => break,
+                    crate::api::StreamEvent::Failed(e) => panic!("{e}"),
+                }
+            }
+            raw = final_text(&text);
+            let asked = crate::project::parse_lookups(&raw);
+            println!("===== round {round}: asked {asked:?}");
+            if asked.is_empty() {
+                break;
+            }
+            let (_, blocks, _) = crate::project::parse_files(&raw);
+            let (saved, _) = crate::project::write_files(&root, &blocks);
+            let mut results = if saved.is_empty() { Vec::new() } else { vec![format!("Saved: {}.", saved.join(", "))] };
+            for l in &asked {
+                results.push(match l {
+                    crate::project::Lookup::Run(cmd) => {
+                        let r = crate::project::run_command(root.clone(), cmd.clone()).await;
+                        crate::project::run_report(cmd, &r)
+                    }
+                    other => crate::project::run_lookup(&root, other).1,
+                });
+            }
+            println!("{}", results.join("\n"));
+            extra.push(Turn { role: Role::Assistant, text: raw.clone(), images: vec![] });
+            extra.push(Turn { role: Role::User, text: format!("(App: here's what you asked for. Carry on with your reply.)\n\n{}", results.join("\n\n")), images: vec![] });
+        }
+        let (prose, blocks, _) = crate::project::parse_files(&raw);
+        let (written, refused) = crate::project::write_files(&root, &blocks);
+        println!("===== FINAL\n{prose}\n===== wrote {written:?} refused {refused:?}");
+        let check = crate::project::run_command(root.clone(), "python3 -m unittest -q".into()).await;
+        println!("===== tests after fix: {:?}\n{}", check.code, check.output);
+        assert_eq!(check.code, Some(0));
+    }
+
+    /// The whole pipeline, headless, for audits.
+    /// cargo test live_full_flow -- --ignored --nocapture   (OUT=an empty folder)
+    #[tokio::test]
+    #[ignore]
+    async fn live_full_flow() {
+        let started = std::time::Instant::now();
+        let s = crate::data::Store::open().load_settings();
+        let part = |provider, id: &str, name: &str| Participant {
+            provider, effort: Effort::Low, model_id: id.into(), name: name.into(),
+            kind: ModelKind::Chat, vision: true, enabled: true, color: 0,
+        };
+        let driver = part(Provider::OpenAI, "gpt-6.2-astra", "ChatGPT");
+        let reviewer = part(Provider::Xai, "grok-4.7", "Grok");
+        let root = std::path::PathBuf::from(std::env::var("OUT").expect("OUT"));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut chat = Chat::new(vec![driver.clone(), reviewer.clone()]);
+        chat.workspace = Workspace::Code;
+        chat.project.folder = Some(root.clone());
+        let as_model = |p: &Participant| Author::Model { provider: p.provider, model_id: p.model_id.clone(), name: p.name.clone(), color: 0 };
+        let msg = |author, stage, content: String, files: Vec<String>| ChatMessage {
+            id: crate::data::new_id(), author, content, images: vec![], timestamp: 0, error: false, pending: false,
+            stage, files, looked: vec![], changes: vec![], undone: false,
+        };
+        chat.messages.push(msg(Author::User, None, std::env::var("MSG").unwrap_or_else(|_| "Build a small snake game for the browser: index.html, the game logic in snake.js as pure functions (no DOM) so it can be tested, and snake.test.js using node:test. Arrow keys, growing snake, food, score, game over and restart.".into()), vec![]));
+        let mut chars_out = 0usize;
+        let mut lookups_total = 0usize;
+        // One reply, with the app's lookup loop. Commands run without asking here.
+        let mut reply = async |chat: &Chat, me: &Participant, cue: Cue| -> (String, Vec<String>, Vec<String>) {
+            let files = crate::project::list_files(&root);
+            let code = if matches!(cue, Cue::Build | Cue::ReviewCode | Cue::Fix) { crate::project::snapshot(&root) } else { String::new() };
+            let base = build_request(chat, me, "Brett", "", cue, &files, &code);
+            let mut extra: Vec<Turn> = Vec::new();
+            let mut saved = Vec::new();
+            let mut looked = Vec::new();
+            for _round in 0..8 {
+                let mut req = base.clone();
+                req.turns.extend(extra.iter().cloned());
+                req.max_tokens = Some(if cue.writes_files() { 32000 } else { 8000 });
+                use futures::StreamExt;
+                let mut text = String::new();
+                let mut stream = std::pin::pin!(crate::api::stream_chat(me.provider, s.key(me.provider).to_string(), me.model_id.clone(), req));
+                while let Some(ev) = stream.next().await {
+                    match ev {
+                        crate::api::StreamEvent::Delta(d) => text.push_str(&d),
+                        crate::api::StreamEvent::Done => break,
+                        crate::api::StreamEvent::Failed(e) => panic!("{} failed: {e}", me.name),
+                    }
+                }
+                chars_out += text.len();
+                let raw = final_text(&text);
+                let (prose, blocks, cut) = crate::project::parse_files(&raw);
+                if !cut.is_empty() { println!("!! cut off while writing {cut:?}"); }
+                let (written, refused) = crate::project::write_files(&root, &blocks);
+                if !refused.is_empty() { println!("!! refused {refused:?}"); }
+                saved.extend(written.clone());
+                let asked = crate::project::parse_lookups(&raw);
+                if asked.is_empty() {
+                    return (prose, saved, looked);
+                }
+                lookups_total += asked.len();
+                let mut results = if written.is_empty() { vec![] } else { vec![format!("Saved: {}.", written.join(", "))] };
+                for l in &asked {
+                    match l {
+                        crate::project::Lookup::Run(cmd) => {
+                            let r = crate::project::run_command(root.clone(), cmd.clone()).await;
+                            println!("   $ {cmd} -> {:?}", r.code);
+                            looked.push(format!("ran {cmd} ({:?})", r.code));
+                            results.push(crate::project::run_report(cmd, &r));
+                        }
+                        other => {
+                            let (label, result) = crate::project::run_lookup(&root, other);
+                            looked.push(label);
+                            results.push(result);
+                        }
+                    }
+                }
+                extra.push(Turn { role: Role::Assistant, text: raw, images: vec![] });
+                extra.push(Turn { role: Role::User, text: format!("(App: here's what you asked for. Carry on with your reply.)\n\n{}", results.join("\n\n")), images: vec![] });
+            }
+            ("(hit the lookup limit)".into(), saved, looked)
+        };
+
+        let (plan, _, looked) = reply(&chat, &driver, Cue::Plan).await;
+        println!("===== PLAN ({:.0?}) looked {looked:?}\n{plan}\n", started.elapsed());
+        chat.messages.push(msg(as_model(&driver), Some(Stage::Plan), plan, vec![]));
+        let (crit, _, _) = reply(&chat, &reviewer, Cue::Critique).await;
+        let approved = approval(&crit).is_some();
+        println!("===== CRITIQUE approved={approved}\n{crit}\n");
+        if approved {
+            chat.messages.push(msg(as_model(&reviewer), Some(Stage::Approve), String::new(), vec![]));
+        } else {
+            chat.messages.push(msg(as_model(&reviewer), Some(Stage::Critique), crit, vec![]));
+            let (resp, _, _) = reply(&chat, &driver, Cue::Respond).await;
+            let (prose, decisions, q) = parse_response(&resp, 0);
+            println!("===== RESPONSE decisions={} question={}\n{prose}\n", decisions.len(), q.is_some());
+            chat.messages.push(msg(as_model(&driver), Some(Stage::Response), prose, vec![]));
+        }
+        let (build, files, looked) = reply(&chat, &driver, Cue::Build).await;
+        println!("===== BUILD ({:.0?}) files {files:?} looked {looked:?}\n{build}\n", started.elapsed());
+        chat.messages.push(msg(as_model(&driver), Some(Stage::Build), build, files));
+        let (review, _, looked) = reply(&chat, &reviewer, Cue::ReviewCode).await;
+        let ok = approval(&review).is_some();
+        println!("===== CODE REVIEW approved={ok} looked {looked:?}\n{review}\n");
+        if !ok {
+            chat.messages.push(msg(as_model(&reviewer), Some(Stage::CodeReview), review, vec![]));
+            let (fix, files, looked) = reply(&chat, &driver, Cue::Fix).await;
+            println!("===== FIX files {files:?} looked {looked:?}\n{fix}\n");
+        }
+        let check = crate::project::detect_check(&root);
+        let r = match &check { Some(c) => Some(crate::project::run_command(root.clone(), c.clone()).await), None => None };
+        println!("===== DONE in {:.0?}; output chars {chars_out}; lookups {lookups_total}; check {check:?} -> {:?}", started.elapsed(), r.map(|r| r.code));
+        println!("files: {:?}", crate::project::list_files(&root));
+    }
+
+    /// cargo test live_block -- --ignored --nocapture   (OUT=an empty folder)
+    #[tokio::test]
+    #[ignore]
+    async fn live_block() {
+        let s = crate::data::Store::open().load_settings();
+        let part = |provider, id: &str, name: &str| Participant {
+            provider, effort: Effort::Low, model_id: id.into(), name: name.into(),
+            kind: ModelKind::Chat, vision: true, enabled: true, color: 0,
+        };
+        let driver = part(Provider::OpenAI, "gpt-6.2-astra", "ChatGPT");
+        let reviewer = part(Provider::Xai, "grok-4.7", "Grok");
+        let root = std::path::PathBuf::from(std::env::var("OUT").expect("OUT"));
+        std::fs::create_dir_all(&root).unwrap();
+        // Broken on purpose: the page loads a script that doesn't exist, and the logic has a syntax error.
+        std::fs::write(root.join("index.html"), "<!doctype html><canvas id=c></canvas><script src=\"game.js\"></script>\n").unwrap();
+        std::fs::write(root.join("logic.js"), "export function step(state) {\n  return { ...state, x: state.x + 1 \n}\n").unwrap();
+        let mut chat = Chat::new(vec![driver.clone(), reviewer.clone()]);
+        chat.workspace = Workspace::Code;
+        chat.project.folder = Some(root.clone());
+        let as_model = |p: &Participant| Author::Model { provider: p.provider, model_id: p.model_id.clone(), name: p.name.clone(), color: 0 };
+        let msg = |author, stage, content: &str, files: Vec<String>| ChatMessage {
+            id: crate::data::new_id(), author, content: content.into(), images: vec![], timestamp: 0, error: false, pending: false,
+            stage, files, looked: vec![], changes: vec![], undone: false,
+        };
+        chat.messages.push(msg(Author::User, None, "A canvas game where a dot moves right each frame.", vec![]));
+        chat.messages.push(msg(as_model(&driver), Some(Stage::Plan), "index.html with a canvas loads logic.js; step() moves the dot right each frame.", vec![]));
+        chat.messages.push(msg(as_model(&reviewer), Some(Stage::Approve), "", vec![]));
+        chat.messages.push(msg(as_model(&driver), Some(Stage::Build), "Built the page and the logic.", vec!["index.html".into(), "logic.js".into()]));
+        let req = {
+            let mut r = build_request(&chat, &reviewer, "Brett", "", Cue::ReviewCode, &crate::project::list_files(&root), &crate::project::snapshot(&root));
+            r.max_tokens = Some(8000);
+            r
+        };
+        use futures::StreamExt;
+        let mut text = String::new();
+        let mut stream = std::pin::pin!(crate::api::stream_chat(reviewer.provider, s.key(reviewer.provider).to_string(), reviewer.model_id.clone(), req));
+        while let Some(ev) = stream.next().await {
+            match ev {
+                crate::api::StreamEvent::Delta(d) => text.push_str(&d),
+                crate::api::StreamEvent::Done => break,
+                crate::api::StreamEvent::Failed(e) => panic!("{e}"),
+            }
+        }
+        let review = final_text(&text);
+        println!("===== REVIEW\n{review}\n===== blocks: {}", blocking(&review).is_some());
+        assert!(blocking(&review).is_some(), "broken code wasn't blocked");
     }
 }

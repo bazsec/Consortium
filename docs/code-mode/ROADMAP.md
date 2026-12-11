@@ -1,0 +1,60 @@
+# Code mode roadmap
+
+The living gap list against Codex and Claude Code. It is never finished: when
+fewer than 5 items are open, run an audit and add more.
+
+Status: todo / doing / done. Each item has a one-line test for "done".
+
+## P0
+
+| # | Item | Status | Done when |
+|---|------|--------|-----------|
+| 1 | Driver writes real files into the project folder (build → code review → fix) | done | A build reply's files land in the folder and reviewers see the code (v005 candidate) |
+| 2 | Search/replace edits instead of rewriting whole files | done | The driver can change 3 lines of a 500-line file with an EDIT block, and a failed match is reported back instead of corrupting the file |
+| 3 | Driver can read and search files on demand (READ / SEARCH / LIST) | done | The driver asks for a file it hasn't seen, the app answers, and the driver continues in the same step |
+| 4 | Run commands with permission (RUN) and a live output panel | done | The driver asks to run `cargo test`; the human sees an Allow once / Always allow / Deny card; output streams into a panel and goes back to the driver |
+| 5 | Run-and-verify loop: build/test, read errors, fix automatically up to a limit | done | A deliberately broken project gets fixed without the human typing anything, within 3 attempts |
+| 6 | Checkpoints and undo for every step | done | Each build/fix step can be rolled back from the chat with one click |
+
+## P1
+
+| # | Item | Status | Done when |
+|---|------|--------|-----------|
+| 18 | A model that says it will look something up but doesn't (seen with Grok) gets nudged to actually ask | todo | A reply that ends with "I'll look at…" and no lookup gets one automatic retry |
+| 19 | Show streamed file blocks as a compact "Writing index.html…" instead of raw code | todo | While a build streams, the chat shows file names and line counts, not pages of code |
+| 7 | Readable diff view for every change | done | Each saved file shows +/− lines in the chat |
+| 8 | Reviewers check the diff and test results, and can block | done | A reviewer's "block" stops the step and the reason is shown |
+| 9 | The models keep PLAN.md and TODO.md in the user's project | todo | After a build, the project's TODO.md reflects what's done and what's next |
+| 10 | Git integration: commit per milestone, diff since last commit | todo | A milestone ends with a commit the human approved |
+| 11 | Context management for large projects (relevant files, summaries) | todo | A 200-file project builds without hitting token limits |
+| 12 | Live "what the agent is doing now" status and a Stop that halts everything | todo | Stop mid-build leaves no half-written files and no running commands |
+| 13 | Long tasks: milestone after milestone with pause/steer/approve | todo | "Keep building" runs until NEXT: nothing, pausing for approval between milestones |
+| 14 | Robustness: provider failure, cut-off replies, rate limits, driver switch | todo | Killing the network mid-build recovers with a clear retry |
+
+## Found in audit (2026-12-11)
+
+| # | Item | Status | Done when |
+|---|------|--------|-----------|
+| 20 | The first command of every new project always needs a click, even safe read-only checks | done | A sensible default allow-list (ls, cat, node --check, python3 -m py_compile, cargo check) is on, and shown/editable in the Terminal tab |
+| 21 | Allow-rules can't be seen or removed | done | The Terminal tab lists "Always allowed" rules with a remove button |
+| 22 | Long-running commands give no feedback until they finish | done | Command output streams into the Terminal tab line by line |
+| 23 | Snapshot sends up to 90 KB of code on every build/review turn, even for tiny changes | todo | Build/review turns send the changed files plus a file list; the rest is READ on demand |
+| 24 | Reviewers in parallel each re-read the same files (cost) | todo | Lookups are cached per step and shared across reviewers |
+
+## Found in audit (2026-12-11, second)
+
+| # | Item | Status | Done when |
+|---|------|--------|-----------|
+| 26 | A reply that looks things up across several rounds only shows its last round's text; earlier explanation disappears | doing | All rounds' prose stays visible (earlier rounds collapsed) |
+| 27 | Code review can take 2+ minutes with only a typing indicator | done | Each pending reply shows elapsed time and what it's doing (thinking / reading X / running Y) |
+| 28 | `node:test` projects weren't detected, so the check fell back to a syntax check | done | Projects with *.test.js run `node --test` |
+| 29 | The built game can't be opened from the app | todo | A "Run" / "Open in browser" button for the project (index.html, npm start, cargo run) |
+
+## P2
+
+| # | Item | Status | Done when |
+|---|------|--------|-----------|
+| 15 | Reviewers specialized by role (bugs, performance, game feel) | todo | Each reviewer can be given a role in the header |
+| 16 | Votes on risky changes; second opinion before destructive actions | todo | Deleting files needs a reviewer's agreement |
+| 17 | Polish pass on every Code mode screen | todo | Screens checked visually in light and dark mode |
+| 25 | Bake-off: two drivers build the same milestone; reviewers pick the better one | todo | One click runs two drivers side by side and the reviewers' pick is kept |

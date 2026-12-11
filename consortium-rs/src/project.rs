@@ -67,3 +67,899 @@ pub fn preview(root: &Path, rel: &str) -> String {
 pub fn name(root: &Path) -> String {
     root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| root.display().to_string())
 }
+
+// ---------- Files the driver writes ----------
+
+/// Largest file the driver may write.
+const MAX_WRITE: usize = 2_000_000;
+/// How much of the project's code goes into a build or review request.
+const SNAPSHOT_BUDGET: usize = 90_000;
+const CODE_EXTS: &[&str] = &[
+    "rs", "js", "mjs", "ts", "tsx", "jsx", "py", "html", "css", "json", "toml", "md", "txt", "c", "h", "cpp",
+    "hpp", "cs", "go", "java", "kt", "swift", "lua", "gd", "glsl", "wgsl", "shader", "yaml", "yml", "xml", "sh",
+    "rb", "php", "svelte", "vue", "cfg", "ini", "csv", "tscn", "tres", "godot",
+];
+
+/// A file block in a driver's reply.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileBlock {
+    pub path: String,
+    /// The whole file, or for an edit the SEARCH/REPLACE pairs.
+    pub contents: String,
+    /// An EDIT block: change part of an existing file.
+    pub edit: bool,
+}
+
+/// The path named on a "FILE: path" or "EDIT: path" line, and whether it's an edit.
+fn file_header(line: &str) -> Option<(String, bool)> {
+    let t = line.trim().trim_start_matches(['#', '*', '-', ' ', '>']).trim();
+    let upper = t.to_uppercase();
+    let (rest, edit) = if upper.starts_with("FILE:") || upper.starts_with("FILE ") {
+        (&t[5..], false)
+    } else if upper.starts_with("EDIT:") || upper.starts_with("EDIT ") {
+        (&t[5..], true)
+    } else {
+        return None;
+    };
+    let path = rest.trim().trim_matches(['*', '`', '"', '\'', ' ']).trim();
+    (!path.is_empty() && !path.contains(' ') || path.contains('/') || path.contains('.')).then(|| (path.to_string(), edit))
+}
+
+/// Splits a reply into its prose and its complete file blocks. A block whose
+/// closing fence never came (the reply was cut off) is left out.
+pub fn parse_files(raw: &str) -> (String, Vec<FileBlock>, Vec<String>) {
+    let lines: Vec<&str> = raw.lines().collect();
+    let mut prose = Vec::new();
+    let mut files = Vec::new();
+    let mut cut = Vec::new();
+    let mut i = 0;
+    while i < lines.len() {
+        let Some((path, edit)) = file_header(lines[i]) else {
+            prose.push(lines[i]);
+            i += 1;
+            continue;
+        };
+        // The fence opens on one of the next couple of lines.
+        let Some(open) = (i + 1..lines.len().min(i + 4)).find(|&j| lines[j].trim_start().starts_with("```")) else {
+            prose.push(lines[i]);
+            i += 1;
+            continue;
+        };
+        let fence = lines[open].trim_start().chars().take_while(|c| *c == '`').count();
+        let close = (open + 1..lines.len()).find(|&j| {
+            let t = lines[j].trim();
+            t.len() >= fence && t.chars().all(|c| c == '`')
+        });
+        match close {
+            Some(close) => {
+                let mut contents = lines[open + 1..close].join("\n");
+                contents.push('\n');
+                files.push(FileBlock { path, contents, edit });
+                i = close + 1;
+            }
+            None => {
+                cut.push(path);
+                break;
+            }
+        }
+    }
+    let prose = prose.join("\n").trim().to_string();
+    (prose, files, cut)
+}
+
+/// A safe relative path inside the project, or None.
+fn safe_rel(rel: &str) -> Option<std::path::PathBuf> {
+    let rel = rel.trim().trim_start_matches("./");
+    if rel.is_empty() || rel.starts_with('/') || rel.starts_with('~') || rel.contains('\\') || rel.contains(':') {
+        return None;
+    }
+    let path = std::path::PathBuf::from(rel);
+    let ok = path.components().all(|c| match c {
+        std::path::Component::Normal(s) => s != ".git" && s != ".consortium",
+        _ => false,
+    });
+    ok.then_some(path)
+}
+
+/// Writes the driver's files into the project. Any file it replaces is
+/// copied to .consortium/history/<time>/ first. Returns the paths written
+/// and the ones refused, with why.
+pub fn write_files(root: &Path, files: &[FileBlock]) -> (Vec<String>, Vec<String>) {
+    let (written, refused, _) = write_files_tracked(root, files);
+    (written, refused)
+}
+
+/// A folder name for backups that no other write shares.
+fn backup_stamp(tag: &str) -> String {
+    format!("{}-{}{tag}", chrono::Local::now().format("%Y%m%d-%H%M%S"), &crate::data::new_id()[..8])
+}
+
+/// Like `write_files`, also returning how to undo each change.
+pub fn write_files_tracked(root: &Path, files: &[FileBlock]) -> (Vec<String>, Vec<String>, Vec<crate::data::Change>) {
+    let mut written = Vec::new();
+    let mut refused = Vec::new();
+    let mut changes: Vec<crate::data::Change> = Vec::new();
+    let Ok(root_real) = root.canonicalize() else {
+        return (written, vec![format!("the project folder {} is missing", root.display())], changes);
+    };
+    let stamp = backup_stamp("");
+    for f in files {
+        let Some(rel) = safe_rel(&f.path) else {
+            refused.push(format!("{} (outside the project)", f.path));
+            continue;
+        };
+        let target = root_real.join(&rel);
+        let contents = if f.edit {
+            let Ok(current) = std::fs::read_to_string(&target) else {
+                refused.push(format!("{} (EDIT on a file that doesn't exist; write it whole with FILE)", f.path));
+                continue;
+            };
+            match apply_edits(&current, &f.contents) {
+                Ok(next) => next,
+                Err(why) => {
+                    refused.push(format!("{} ({why})", f.path));
+                    continue;
+                }
+            }
+        } else {
+            f.contents.clone()
+        };
+        if contents.len() > MAX_WRITE {
+            refused.push(format!("{} (too large)", f.path));
+            continue;
+        }
+        let Some(parent) = target.parent() else { continue };
+        if std::fs::create_dir_all(parent).is_err() {
+            refused.push(format!("{} (couldn't create its folder)", f.path));
+            continue;
+        }
+        // Symlinks must not lead out of the project.
+        if !parent.canonicalize().is_ok_and(|p| p.starts_with(&root_real))
+            || target.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink())
+        {
+            refused.push(format!("{} (outside the project)", f.path));
+            continue;
+        }
+        let rel_str = rel.to_string_lossy().replace('\\', "/");
+        let seen = changes.iter().any(|c| c.path == rel_str);
+        let before = std::fs::read_to_string(&target).unwrap_or_default();
+        let mut backup_rel = None;
+        if target.is_file() {
+            if std::fs::read(&target).is_ok_and(|old| old == contents.as_bytes()) {
+                continue;
+            }
+            let rel_backup = format!(".consortium/history/{stamp}/{rel_str}");
+            let backup = root_real.join(&rel_backup);
+            if let Some(dir) = backup.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            if !seen && std::fs::copy(&target, &backup).is_ok() {
+                backup_rel = Some(rel_backup);
+            }
+        }
+        match std::fs::write(&target, &contents) {
+            Ok(()) => {
+                // Keep the written version, for the diff.
+                let after_rel = format!(".consortium/history/{stamp}/after/{rel_str}");
+                let after = root_real.join(&after_rel);
+                if let Some(dir) = after.parent() {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+                let after_rel = std::fs::write(&after, &contents).is_ok().then_some(after_rel);
+                let change = crate::data::Change {
+                    path: rel_str.clone(),
+                    backup: backup_rel,
+                    after: after_rel,
+                    added: 0,
+                    removed: 0,
+                };
+                // Only the first change per file matters for undo: it holds the original.
+                match changes.iter_mut().find(|c| c.path == rel_str) {
+                    Some(first) => merge_change(&root_real, first, change),
+                    None => {
+                        let (added, removed) =
+                            crate::diff::diff(&before, &contents).map_or((0, 0), |rows| crate::diff::counts(&rows));
+                        changes.push(crate::data::Change { added, removed, ..change });
+                    }
+                }
+                if !written.contains(&rel_str) {
+                    written.push(rel_str);
+                }
+            }
+            Err(e) => refused.push(format!("{} ({e})", f.path)),
+        }
+    }
+    (written, refused, changes)
+}
+
+/// Folds a later write of the same file into the first change: undo still
+/// goes back to the original, and the diff shows original → latest.
+pub fn merge_change(root: &Path, first: &mut crate::data::Change, later: crate::data::Change) {
+    first.after = later.after;
+    if let Some((rows, _)) = change_diff(root, first) {
+        (first.added, first.removed) = crate::diff::counts(&rows);
+    }
+}
+
+/// The diff a change made, and the file's name. None when its versions are
+/// gone or it's too large.
+pub fn change_diff(root: &Path, c: &crate::data::Change) -> Option<(Vec<crate::diff::Row>, String)> {
+    let read = |rel: &Option<String>| match rel {
+        Some(r) => std::fs::read_to_string(root.join(r)).ok(),
+        None => Some(String::new()),
+    };
+    let before = read(&c.backup)?;
+    let after = read(&c.after)?;
+    Some((crate::diff::diff(&before, &after)?, c.path.clone()))
+}
+
+/// Rolls changes back, in the order given (newest first). The files as they
+/// are now are backed up first. Returns problems, if any.
+pub fn undo_changes(root: &Path, changes: &[crate::data::Change]) -> Vec<String> {
+    let mut problems = Vec::new();
+    let Ok(root_real) = root.canonicalize() else { return vec!["the project folder is missing".into()] };
+    let stamp = backup_stamp("-before-undo");
+    for c in changes {
+        let Some(rel) = safe_rel(&c.path) else { continue };
+        let target = root_real.join(&rel);
+        if target.is_file() {
+            let keep = root_real.join(".consortium/history").join(&stamp).join(&rel);
+            if let Some(dir) = keep.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            let _ = std::fs::copy(&target, &keep);
+        }
+        let result = match &c.backup {
+            Some(b) => std::fs::copy(root_real.join(b), &target).map(|_| ()),
+            None if target.is_file() => std::fs::remove_file(&target),
+            None => Ok(()),
+        };
+        if let Err(e) = result {
+            problems.push(format!("{} ({e})", c.path));
+        }
+    }
+    problems
+}
+
+/// The SEARCH/REPLACE pairs of an EDIT block.
+fn hunks(block: &str) -> Result<Vec<(String, String)>, String> {
+    let mut out = Vec::new();
+    let mut lines = block.lines().peekable();
+    while let Some(line) = lines.next() {
+        if !line.trim_start().starts_with("<<<<<<<") {
+            continue;
+        }
+        let mut search = Vec::new();
+        let mut replace = Vec::new();
+        let mut in_replace = false;
+        let mut closed = false;
+        for l in lines.by_ref() {
+            let t = l.trim();
+            if !in_replace && t.starts_with("=======") && t.chars().all(|c| c == '=') {
+                in_replace = true;
+            } else if in_replace && t.starts_with(">>>>>>>") {
+                closed = true;
+                break;
+            } else if in_replace {
+                replace.push(l);
+            } else {
+                search.push(l);
+            }
+        }
+        if !closed {
+            return Err("an edit was missing its >>>>>>> REPLACE line".into());
+        }
+        out.push((search.join("\n"), replace.join("\n")));
+    }
+    if out.is_empty() {
+        return Err("no <<<<<<< SEARCH / ======= / >>>>>>> REPLACE pairs found".into());
+    }
+    Ok(out)
+}
+
+/// Byte range of `search` in `text` if it occurs exactly once: first as
+/// written, then line by line ignoring surrounding whitespace.
+fn locate(text: &str, search: &str) -> Result<std::ops::Range<usize>, String> {
+    let preview = |s: &str| crate::views::truncate(s.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim(), 60);
+    if search.trim().is_empty() {
+        return Err("an edit had an empty SEARCH".into());
+    }
+    let exact: Vec<usize> = text.match_indices(search).map(|(i, _)| i).collect();
+    match exact.len() {
+        1 => return Ok(exact[0]..exact[0] + search.len()),
+        n if n > 1 => return Err(format!("the SEARCH starting \"{}\" appears {n} times; quote more lines", preview(search))),
+        _ => {}
+    }
+    // Line-based, whitespace-tolerant match.
+    let want: Vec<&str> = search.lines().map(str::trim).collect();
+    let want: Vec<&str> = {
+        let start = want.iter().position(|l| !l.is_empty()).unwrap_or(0);
+        let end = want.iter().rposition(|l| !l.is_empty()).map_or(0, |e| e + 1);
+        want[start..end].to_vec()
+    };
+    let mut starts = Vec::new();
+    let mut offset = 0;
+    let lines: Vec<(usize, &str)> = text
+        .split_inclusive('\n')
+        .map(|l| {
+            let at = offset;
+            offset += l.len();
+            (at, l)
+        })
+        .collect();
+    for i in 0..lines.len() {
+        if i + want.len() <= lines.len() && (0..want.len()).all(|k| lines[i + k].1.trim() == want[k]) {
+            starts.push(i);
+        }
+    }
+    match starts.len() {
+        1 => {
+            let first = starts[0];
+            let last = &lines[first + want.len() - 1];
+            let end = last.0 + last.1.trim_end_matches(['\n', '\r']).len();
+            Ok(lines[first].0..end)
+        }
+        0 => Err(format!("couldn't find the SEARCH starting \"{}\"", preview(search))),
+        n => Err(format!("the SEARCH starting \"{}\" appears {n} times; quote more lines", preview(search))),
+    }
+}
+
+/// Applies an EDIT block to a file's text. All or nothing.
+pub fn apply_edits(current: &str, block: &str) -> Result<String, String> {
+    let mut text = current.to_string();
+    for (search, replace) in hunks(block)? {
+        let range = locate(&text, &search)?;
+        // Keep the file's own indentation when the match was whitespace-tolerant
+        // and the replacement is the same shape.
+        text.replace_range(range, &replace);
+    }
+    Ok(text)
+}
+
+/// The project's source files, for a build or review request: the most
+/// recently changed first, up to a size budget.
+pub fn snapshot(root: &Path) -> String {
+    let mut files: Vec<(std::time::SystemTime, String)> = list_files(root)
+        .into_iter()
+        .filter(|rel| {
+            let ext = rel.rsplit('.').next().unwrap_or("").to_lowercase();
+            CODE_EXTS.contains(&ext.as_str()) || !rel.contains('.')
+        })
+        .filter_map(|rel| {
+            let meta = std::fs::metadata(root.join(&rel)).ok()?;
+            (meta.len() < 200_000).then(|| (meta.modified().unwrap_or(std::time::UNIX_EPOCH), rel))
+        })
+        .collect();
+    files.sort_by(|a, b| b.0.cmp(&a.0));
+    let mut out = String::new();
+    let mut left_out = Vec::new();
+    for (_, rel) in files {
+        let Ok(text) = std::fs::read_to_string(root.join(&rel)) else { continue };
+        let block = format!("FILE: {rel}\n````\n{}\n````\n\n", text.trim_end());
+        if out.len() + block.len() > SNAPSHOT_BUDGET {
+            left_out.push(rel);
+            continue;
+        }
+        out.push_str(&block);
+    }
+    if !left_out.is_empty() {
+        out.push_str(&format!("(Not shown, to save space: {})\n", left_out.join(", ")));
+    }
+    out
+}
+
+// ---------- Lookups the models ask for ----------
+
+/// A lookup a model asked for before answering.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Lookup {
+    Read(String),
+    Search(String),
+    List(String),
+    /// A shell command; runs only once the human allows it.
+    Run(String),
+}
+
+const MAX_LOOKUPS: usize = 6;
+
+/// READ: / SEARCH: / LIST: lines outside code blocks.
+pub fn parse_lookups(raw: &str) -> Vec<Lookup> {
+    let mut out = Vec::new();
+    let mut fence = 0usize;
+    for line in raw.lines() {
+        let t = line.trim();
+        if t.starts_with("```") {
+            let n = t.chars().take_while(|c| *c == '`').count();
+            if fence == 0 {
+                fence = n;
+            } else if n >= fence && t.chars().all(|c| c == '`') {
+                fence = 0;
+            }
+            continue;
+        }
+        if fence > 0 {
+            continue;
+        }
+        let t = t.trim_start_matches(['-', '*', '>', ' ', '`']).trim_end_matches(['`', '*']);
+        let upper = t.to_uppercase();
+        let arg = |n: usize| t[n..].trim().trim_matches(['`', '"', '\'']).trim().to_string();
+        let lookup = if upper.starts_with("READ:") {
+            Lookup::Read(arg(5))
+        } else if upper.starts_with("SEARCH:") {
+            Lookup::Search(arg(7))
+        } else if upper.starts_with("LIST:") {
+            Lookup::List(arg(5))
+        } else if upper.starts_with("RUN:") {
+            let cmd = t[4..].trim().trim_matches('`').trim().to_string();
+            if cmd.is_empty() {
+                continue;
+            }
+            Lookup::Run(cmd)
+        } else {
+            continue;
+        };
+        if !out.contains(&lookup) && out.len() < MAX_LOOKUPS {
+            out.push(lookup);
+        }
+    }
+    out
+}
+
+fn is_text_file(rel: &str) -> bool {
+    let ext = rel.rsplit('.').next().unwrap_or("").to_lowercase();
+    CODE_EXTS.contains(&ext.as_str()) || !rel.contains('.')
+}
+
+/// Runs a lookup: a short label for the chat, and the result for the model.
+pub fn run_lookup(root: &Path, lookup: &Lookup) -> (String, String) {
+    match lookup {
+        Lookup::Read(rel) => {
+            let label = format!("Read {rel}");
+            let Some(path) = safe_rel(rel) else { return (label, format!("READ {rel}: not a path inside the project.")) };
+            // A symlink must not lead out of the project.
+            let inside = match (root.join(&path).canonicalize(), root.canonicalize()) {
+                (Ok(target), Ok(root)) => target.starts_with(root),
+                _ => true, // missing: reported below
+            };
+            if !inside {
+                return (label, format!("READ {rel}: not a path inside the project."));
+            }
+            match std::fs::read(root.join(path)) {
+                Ok(bytes) if bytes.iter().take(8000).any(|b| *b == 0) => (label, format!("READ {rel}: a binary file.")),
+                Ok(bytes) => {
+                    let text = String::from_utf8_lossy(&bytes);
+                    let mut shown = String::new();
+                    let mut lines = 0;
+                    for line in text.lines() {
+                        if lines >= 2000 || shown.len() > 80_000 {
+                            break;
+                        }
+                        shown.push_str(line);
+                        shown.push('\n');
+                        lines += 1;
+                    }
+                    let total = text.lines().count();
+                    let more = if total > lines { format!("\n(… {} more lines not shown)", total - lines) } else { String::new() };
+                    (label, format!("READ {rel}:\n````\n{shown}````{more}"))
+                }
+                Err(_) => (label, format!("READ {rel}: no such file.")),
+            }
+        }
+        Lookup::Search(needle) => {
+            let label = format!("Searched \"{needle}\"");
+            if needle.is_empty() {
+                return (label, "SEARCH: empty search.".into());
+            }
+            let lower = needle.to_lowercase();
+            let mut hits = Vec::new();
+            'files: for rel in list_files(root).into_iter().filter(|r| is_text_file(r)) {
+                let Ok(text) = std::fs::read_to_string(root.join(&rel)) else { continue };
+                for (i, line) in text.lines().enumerate() {
+                    if line.to_lowercase().contains(&lower) {
+                        hits.push(format!("{rel}:{}: {}", i + 1, crate::views::truncate(line.trim(), 160)));
+                        if hits.len() >= 80 {
+                            break 'files;
+                        }
+                    }
+                }
+            }
+            let body = if hits.is_empty() { "no matches".to_string() } else { hits.join("\n") };
+            (label, format!("SEARCH \"{needle}\":\n{body}"))
+        }
+        Lookup::List(dir) => {
+            let dir = dir.trim().trim_start_matches("./").trim_end_matches('/').to_string();
+            let label = if dir.is_empty() || dir == "." { "Listed the project".to_string() } else { format!("Listed {dir}/") };
+            let files: Vec<String> = list_files(root)
+                .into_iter()
+                .filter(|f| dir.is_empty() || dir == "." || f.starts_with(&format!("{dir}/")))
+                .collect();
+            let body = if files.is_empty() { "nothing there".to_string() } else { files.join("\n") };
+            (label, format!("LIST {}:\n{body}", if dir.is_empty() { "." } else { &dir }))
+        }
+        Lookup::Run(cmd) => (format!("Ran `{cmd}`"), String::new()),
+    }
+}
+
+// ---------- Commands ----------
+
+/// The command that checks this project works (tests, a build), if one is
+/// obvious from its files.
+pub fn detect_check(root: &Path) -> Option<String> {
+    let has = |name: &str| root.join(name).exists();
+    if has("Cargo.toml") {
+        return Some("cargo test".into());
+    }
+    if has("package.json") {
+        let pkg = std::fs::read_to_string(root.join("package.json")).unwrap_or_default();
+        let scripts: serde_json::Value = serde_json::from_str(&pkg).unwrap_or_default();
+        let script = |n: &str| scripts["scripts"][n].as_str().is_some_and(|s| !s.contains("no test specified"));
+        if script("test") {
+            return Some("npm test".into());
+        }
+        if script("build") {
+            return Some("npm run build".into());
+        }
+    }
+    if has("go.mod") {
+        return Some("go test ./...".into());
+    }
+    let files = list_files(root);
+    let py_tests = files.iter().any(|f| {
+        let name = f.rsplit('/').next().unwrap_or(f);
+        name.ends_with(".py") && (name.starts_with("test_") || name.ends_with("_test.py"))
+    });
+    if py_tests {
+        return Some("python3 -m unittest".into());
+    }
+    if has("project.godot") {
+        return Some("godot --headless --quit".into());
+    }
+    // Node's built-in test runner.
+    let js_tests = files.iter().any(|f| {
+        let name = f.rsplit('/').next().unwrap_or(f);
+        [".test.js", ".test.mjs", ".spec.js", ".spec.mjs"].iter().any(|s| name.ends_with(s))
+    });
+    if js_tests {
+        return Some("node --test".into());
+    }
+    // Plain JavaScript: at least make sure every file parses.
+    let js: Vec<&String> = files.iter().filter(|f| f.ends_with(".js") || f.ends_with(".mjs")).take(20).collect();
+    if !js.is_empty() {
+        let list: Vec<String> = js.iter().map(|f| format!("node --check {f}")).collect();
+        return Some(list.join(" && "));
+    }
+    None
+}
+
+/// How long a command may run before it's stopped.
+const RUN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(180);
+/// Output kept from a command: the end, where errors usually are.
+const RUN_OUTPUT: usize = 12_000;
+
+/// Tools that are only safe to "always allow" together with their subcommand.
+const MULTI_TOOLS: &[&str] = &[
+    "cargo", "npm", "npx", "pnpm", "yarn", "bun", "deno", "git", "go", "make", "pip", "pip3", "python", "python3",
+    "node", "swift", "dotnet", "godot", "uv", "poetry",
+];
+/// Never "always allowed": each use is asked about.
+const RISKY: &[&str] = &["rm", "sudo", "mv", "dd", "chmod", "chown", "curl", "wget", "ssh", "scp", "kill", "killall"];
+
+/// The rule "always allow" would save for this command ("cargo test",
+/// "ls"), or None when it should be asked about every time.
+pub fn allow_rule(cmd: &str) -> Option<String> {
+    if cmd.contains([';', '&', '|', '>', '<', '`', '\n']) || cmd.contains("$(") {
+        return None;
+    }
+    let mut words = cmd.split_whitespace();
+    let first = words.next()?;
+    if RISKY.contains(&first) {
+        return None;
+    }
+    if MULTI_TOOLS.contains(&first) {
+        let second = words.next()?;
+        if first == "git" && ["push", "reset", "clean", "checkout", "rebase"].contains(&second) {
+            return None;
+        }
+        return Some(format!("{first} {second}"));
+    }
+    Some(first.to_string())
+}
+
+/// Commands that only read files or check syntax: allowed without asking.
+fn is_safe(cmd: &str) -> bool {
+    if cmd.contains([';', '&', '|', '>', '<', '`', '\n']) || cmd.contains("$(") {
+        return false;
+    }
+    let words: Vec<&str> = cmd.split_whitespace().collect();
+    // Only inside the project: no absolute paths, home, parent folders or variables.
+    let outside = |w: &&str| {
+        let w = w.trim_matches(['"', '\'']);
+        w.starts_with('/') || w.starts_with('~') || w.contains("..") || w.contains('$') || w.contains("=/")
+    };
+    if words.iter().skip(1).any(outside) {
+        return false;
+    }
+    match words.as_slice() {
+        ["ls" | "cat" | "head" | "tail" | "wc" | "pwd" | "grep" | "rg" | "file" | "stat", ..] => true,
+        ["find", rest @ ..] => !rest.iter().any(|w| ["-exec", "-execdir", "-delete", "-ok", "-okdir", "-fprint"].contains(w)),
+        ["node", "--check", ..] => true,
+        ["python3" | "python", "-m", "py_compile", ..] => true,
+        ["git", "status" | "diff" | "log" | "show", ..] => !words.iter().any(|w| w.starts_with("--output")),
+        _ => false,
+    }
+}
+
+/// Whether a command may run without asking: read-only and syntax checks,
+/// or covered by a saved "always allow" rule.
+pub fn is_allowed(rules: &[String], cmd: &str) -> bool {
+    is_safe(cmd) || allow_rule(cmd).is_some_and(|rule| rules.contains(&rule))
+}
+
+#[derive(Debug, Clone)]
+pub struct RunResult {
+    pub code: Option<i32>,
+    pub output: String,
+    pub timed_out: bool,
+}
+
+/// Kills a process group when dropped (it's a no-op if it already exited).
+struct KillGroup(u32);
+
+impl Drop for KillGroup {
+    fn drop(&mut self) {
+        let _ = std::process::Command::new("/bin/kill")
+            .args(["-9", &format!("-{}", self.0)])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
+}
+
+/// Runs a command in the project folder through the login shell.
+pub async fn run_command(root: std::path::PathBuf, cmd: String) -> RunResult {
+    run_command_live(root, cmd, |_| {}).await
+}
+
+/// Runs a command, handing each piece of output to `on_output` as it arrives.
+pub async fn run_command_live(root: std::path::PathBuf, cmd: String, mut on_output: impl FnMut(String)) -> RunResult {
+    use tokio::io::AsyncReadExt;
+    let child = tokio::process::Command::new("/bin/zsh")
+        .arg("-lc")
+        .arg(format!("{{ {cmd}\n}} 2>&1"))
+        .current_dir(&root)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .process_group(0)
+        .kill_on_drop(true)
+        .spawn();
+    let mut child = match child {
+        Ok(c) => c,
+        Err(e) => return RunResult { code: None, output: format!("couldn't start: {e}"), timed_out: false },
+    };
+    // Stop or a timeout ends everything the command started, not just the shell.
+    let _group = child.id().map(KillGroup);
+    let mut stdout = child.stdout.take().expect("piped stdout");
+    let deadline = tokio::time::Instant::now() + RUN_TIMEOUT;
+    let mut output: Vec<u8> = Vec::new();
+    let mut buf = [0u8; 4096];
+    let mut timed_out = false;
+    loop {
+        match tokio::time::timeout_at(deadline, stdout.read(&mut buf)).await {
+            Ok(Ok(0)) => break,
+            Ok(Ok(n)) => {
+                on_output(String::from_utf8_lossy(&buf[..n]).to_string());
+                output.extend_from_slice(&buf[..n]);
+                // Keep memory bounded on chatty commands.
+                if output.len() > RUN_OUTPUT * 4 {
+                    output.drain(..output.len() - RUN_OUTPUT * 2);
+                }
+            }
+            Ok(Err(_)) => break,
+            Err(_) => {
+                timed_out = true;
+                let _ = child.kill().await;
+                break;
+            }
+        }
+    }
+    let code = if timed_out { None } else { child.wait().await.ok().and_then(|s| s.code()) };
+    let mut text = String::from_utf8_lossy(&output).to_string();
+    if text.len() > RUN_OUTPUT {
+        let mut cut = text.len() - RUN_OUTPUT;
+        while !text.is_char_boundary(cut) {
+            cut += 1;
+        }
+        text = format!("(… earlier output cut)\n{}", &text[cut..]);
+    }
+    if timed_out {
+        text.push_str(&format!("\n(stopped after {} seconds)", RUN_TIMEOUT.as_secs()));
+    }
+    RunResult { code, output: text, timed_out }
+}
+
+/// What a model is told about a command it ran.
+pub fn run_report(cmd: &str, r: &RunResult) -> String {
+    let status = match (r.code, r.timed_out) {
+        (_, true) => "timed out".to_string(),
+        (Some(c), _) => format!("exit code {c}"),
+        (None, _) => "didn't finish".to_string(),
+    };
+    let output = if r.output.trim().is_empty() { "(no output)" } else { r.output.trim_end() };
+    format!("RUN `{cmd}` ({status}):\n````\n{output}\n````")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_checks() {
+        let root = std::env::temp_dir().join(format!("consortium-check-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        assert_eq!(detect_check(&root), None);
+        std::fs::write(root.join("game.js"), "let x = 1;").unwrap();
+        assert_eq!(detect_check(&root).as_deref(), Some("node --check game.js"));
+        std::fs::write(root.join("game.test.js"), "").unwrap();
+        assert_eq!(detect_check(&root).as_deref(), Some("node --test"));
+        std::fs::write(root.join("test_game.py"), "").unwrap();
+        assert_eq!(detect_check(&root).as_deref(), Some("python3 -m unittest"));
+        std::fs::write(root.join("package.json"), r#"{"scripts":{"test":"echo \"Error: no test specified\" && exit 1","build":"vite build"}}"#).unwrap();
+        assert_eq!(detect_check(&root).as_deref(), Some("npm run build"));
+        std::fs::write(root.join("Cargo.toml"), "").unwrap();
+        assert_eq!(detect_check(&root).as_deref(), Some("cargo test"));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn allow_rules() {
+        assert_eq!(allow_rule("cargo test --quiet").as_deref(), Some("cargo test"));
+        assert_eq!(allow_rule("ls -la").as_deref(), Some("ls"));
+        assert_eq!(allow_rule("rm -rf build"), None);
+        assert_eq!(allow_rule("npm test && rm x"), None);
+        assert_eq!(allow_rule("git push"), None);
+        assert!(is_allowed(&["cargo test".into()], "cargo test -- foo"));
+        assert!(!is_allowed(&["cargo test".into()], "cargo run"));
+        // Read-only and syntax checks need no rule.
+        assert!(is_allowed(&[], "ls -la src"));
+        assert!(is_allowed(&[], "node --check game.js"));
+        assert!(is_allowed(&[], "git diff HEAD~1"));
+        assert!(!is_allowed(&[], "find . -name '*.tmp' -delete"));
+        assert!(!is_allowed(&[], "cat a.txt > b.txt"));
+        assert!(!is_allowed(&[], "node --check a.js && node a.js"));
+        assert!(!is_allowed(&[], "cargo test"));
+        assert!(!is_allowed(&[], "cat ~/Library/settings.json"));
+        assert!(!is_allowed(&[], "cat /etc/hosts"));
+        assert!(!is_allowed(&[], "ls ../.."));
+        assert!(!is_allowed(&[], "grep -r key $HOME"));
+    }
+
+    #[tokio::test]
+    async fn streams_output() {
+        let mut chunks = Vec::new();
+        let r = run_command_live(std::env::temp_dir(), "echo one; sleep 0.2; echo two >&2; sleep 0.2; echo three".into(), |c| chunks.push(c)).await;
+        assert_eq!(r.code, Some(0));
+        assert!(chunks.len() >= 3, "{chunks:?}");
+        assert_eq!(r.output, "one\ntwo\nthree\n");
+    }
+
+    #[tokio::test]
+    async fn timeout_or_stop_kills_children() {
+        let marker = std::env::temp_dir().join(format!("consortium-orphan-{}", std::process::id()));
+        let _ = std::fs::remove_file(&marker);
+        let cmd = format!("(sleep 1; touch {}) & sleep 30", marker.display());
+        let run = run_command(std::env::temp_dir(), cmd);
+        // Dropping the future is what Stop does.
+        let _ = tokio::time::timeout(std::time::Duration::from_millis(300), run).await;
+        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+        assert!(!marker.exists(), "a child process outlived Stop");
+    }
+
+    #[tokio::test]
+    async fn runs_commands() {
+        let r = run_command(std::env::temp_dir(), "echo hi && exit 3".into()).await;
+        assert_eq!(r.code, Some(3));
+        assert!(r.output.contains("hi"));
+        assert!(run_report("x", &r).contains("exit code 3"));
+    }
+
+    #[test]
+    fn lookups() {
+        let raw = "I need to see a few things.\n\nREAD: src/main.js\n- SEARCH: `spawnEnemy`\nLIST: assets\n```\nREAD: not/this\n```\nREAD: src/main.js";
+        assert_eq!(
+            parse_lookups(raw),
+            vec![Lookup::Read("src/main.js".into()), Lookup::Search("spawnEnemy".into()), Lookup::List("assets".into())]
+        );
+        assert!(parse_lookups("nothing here").is_empty());
+    }
+
+    #[test]
+    fn edits() {
+        let file = "fn a() {\n    one();\n    two();\n}\n\nfn b() {\n    two();\n}\n";
+        // Exact, and several pairs in order.
+        let out = apply_edits(file, "<<<<<<< SEARCH\nfn a() {\n    one();\n=======\nfn a() {\n    uno();\n>>>>>>> REPLACE\n<<<<<<< SEARCH\nfn b() {\n=======\nfn b2() {\n>>>>>>> REPLACE").unwrap();
+        assert_eq!(out, "fn a() {\n    uno();\n    two();\n}\n\nfn b2() {\n    two();\n}\n");
+        // Whitespace-tolerant.
+        let out = apply_edits(file, "<<<<<<< SEARCH\nfn b() {\n  two();\n=======\nfn b() {\n    three();\n>>>>>>> REPLACE").unwrap();
+        assert!(out.ends_with("fn b() {\n    three();\n}\n"));
+        // Ambiguous and missing.
+        assert!(apply_edits(file, "<<<<<<< SEARCH\n    two();\n=======\nx\n>>>>>>> REPLACE").unwrap_err().contains("2 times"));
+        assert!(apply_edits(file, "<<<<<<< SEARCH\nzzz\n=======\nx\n>>>>>>> REPLACE").is_err());
+        assert!(apply_edits(file, "no markers").is_err());
+    }
+
+    #[test]
+    fn parses_file_blocks() {
+        let raw = "Here's the game.\n\n### FILE: src/main.js\n```js\nconsole.log(1);\n```\n\n**FILE: README.md**\n````markdown\n# Hi\n```sh\nrun\n```\n````\nNEXT: add sound\n\nFILE: cut.js\n```js\nlet x";
+        let (prose, files, cut) = parse_files(raw);
+        assert_eq!(files.len(), 2);
+        assert_eq!(files[0], FileBlock { path: "src/main.js".into(), contents: "console.log(1);\n".into(), edit: false });
+        assert_eq!(files[1].path, "README.md");
+        assert!(files[1].contents.contains("```sh"));
+        assert_eq!(cut, vec!["cut.js".to_string()]);
+        assert!(prose.starts_with("Here's the game."));
+        assert!(prose.contains("NEXT: add sound"));
+        assert!(!prose.contains("console.log"));
+    }
+
+    #[test]
+    fn writes_only_inside_the_project() {
+        let root = std::env::temp_dir().join(format!("consortium-write-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let block = |p: &str, c: &str| FileBlock { path: p.into(), contents: c.into(), edit: false };
+        let (ok, bad) = write_files(
+            &root,
+            &[block("a/b.txt", "one"), block("../escape.txt", "x"), block("/etc/x", "x"), block(".git/config", "x")],
+        );
+        assert_eq!(ok, vec!["a/b.txt".to_string()]);
+        assert_eq!(bad.len(), 3);
+        assert!(!root.parent().unwrap().join("escape.txt").exists());
+        // Replacing keeps a backup.
+        let (ok, _) = write_files(&root, &[block("a/b.txt", "two")]);
+        assert_eq!(ok.len(), 1);
+        assert_eq!(std::fs::read_to_string(root.join("a/b.txt")).unwrap(), "two");
+        let backed_up = std::fs::read_dir(root.join(".consortium/history"))
+            .unwrap()
+            .flatten()
+            .any(|d| std::fs::read_to_string(d.path().join("a/b.txt")).is_ok_and(|t| t == "one"));
+        assert!(backed_up, "the replaced version wasn't backed up");
+        assert!(snapshot(&root).contains("FILE: a/b.txt"));
+        // An edit changes part of the file; a failed one changes nothing.
+        let edit = |p: &str, c: &str| FileBlock { path: p.into(), contents: c.into(), edit: true };
+        std::fs::write(root.join("g.js"), "let a = 1;\nfunction f() {\n  return 1;\n}\n").unwrap();
+        let (ok, bad) = write_files(&root, &[edit("g.js", "<<<<<<< SEARCH\n  return 1;\n=======\n  return 2;\n>>>>>>> REPLACE\n")]);
+        assert_eq!((ok.len(), bad.len()), (1, 0));
+        assert_eq!(std::fs::read_to_string(root.join("g.js")).unwrap(), "let a = 1;\nfunction f() {\n  return 2;\n}\n");
+        let (ok, bad) = write_files(&root, &[edit("g.js", "<<<<<<< SEARCH\nnope\n=======\nx\n>>>>>>> REPLACE\n")]);
+        assert_eq!((ok.len(), bad.len()), (0, 1));
+        assert!(bad[0].contains("couldn't find"));
+        // Lookups.
+        assert!(run_lookup(&root, &Lookup::Read("g.js".into())).1.contains("return 2;"));
+        assert!(run_lookup(&root, &Lookup::Read("../x".into())).1.contains("not a path"));
+        assert!(run_lookup(&root, &Lookup::Search("RETURN 2".into())).1.contains("g.js:3:"));
+        assert!(run_lookup(&root, &Lookup::List("a".into())).1.contains("a/b.txt"));
+        // Undo: two steps, then roll back to before the first.
+        std::fs::write(root.join("u.txt"), "original").unwrap();
+        let (_, _, first) = write_files_tracked(&root, &[block("u.txt", "step one"), block("new.txt", "made")]);
+        let (_, _, second) = write_files_tracked(&root, &[block("u.txt", "step two")]);
+        assert_eq!(first.len(), 2);
+        assert!(first.iter().any(|c| c.path == "new.txt" && c.backup.is_none()));
+        let u = first.iter().find(|c| c.path == "u.txt").unwrap();
+        assert_eq!((u.added, u.removed), (1, 1));
+        let (rows, _) = change_diff(&root, u).unwrap();
+        assert!(rows.contains(&crate::diff::Row::Added("step one".into())));
+        let mut all: Vec<_> = second.into_iter().rev().collect();
+        all.extend(first.into_iter().rev());
+        assert!(undo_changes(&root, &all).is_empty());
+        assert_eq!(std::fs::read_to_string(root.join("u.txt")).unwrap(), "original");
+        assert!(!root.join("new.txt").exists());
+        let kept = std::fs::read_dir(root.join(".consortium/history")).unwrap().flatten()
+            .any(|e| e.file_name().to_string_lossy().ends_with("-before-undo"));
+        assert!(kept);
+        let (_, bad) = write_files(&root, &[edit("missing.js", "<<<<<<< SEARCH\na\n=======\nb\n>>>>>>> REPLACE")]);
+        assert!(bad[0].contains("doesn't exist"));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}

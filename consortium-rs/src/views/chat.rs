@@ -28,6 +28,12 @@ pub fn view(app: &App, p: Pal) -> Element<'_, Message> {
         if let Some(q) = chat.project.question.as_ref().filter(|_| code) {
             list = list.push(question_card(q, busy, p));
         }
+        if code && !chat.project.blocked.is_empty() {
+            list = list.push(block_card(&chat.project.blocked, busy, p));
+        }
+        if let Some(run) = app.permission.get(&chat.id).and_then(|q| q.front()) {
+            list = list.push(permission_card(run, chat, p));
+        }
         scrollable(
             container(list.spacing(22).max_width(CONTENT_WIDTH))
             .center_x(Length::Fill)
@@ -258,7 +264,8 @@ fn header<'a>(app: &'a App, chat: &'a Chat, busy: bool, p: Pal) -> Element<'a, M
     .spacing(12)
     .align_y(Alignment::Center);
     if busy {
-        title_row = title_row.push(pill("Live", p.accent_soft, p.accent));
+        let label = if chat.workspace == Workspace::Code { app.step_label(&chat.id).unwrap_or("Live") } else { "Live" };
+        title_row = title_row.push(pill(label, p.accent_soft, p.accent));
     }
     if !app.settings.groups.is_empty() {
         title_row = title_row.push(project_menu(app, chat, p));
@@ -390,7 +397,7 @@ fn message_view<'a>(app: &'a App, chat: &'a Chat, m: &'a ChatMessage, p: Pal) ->
             let mut line = row![
                 avatar(name, color, 22.0),
                 style::icon(Icon::Check, 14.0, super::project::verdict_color(crate::data::Verdict::Adopted, p)),
-                text(format!("{name} approves the plan")).size(13).font(SEMIBOLD).color(p.muted),
+                text(format!("{name} signs off")).size(13).font(SEMIBOLD).color(p.muted),
             ]
             .spacing(8)
             .align_y(Alignment::Center);
@@ -413,7 +420,8 @@ fn message_view<'a>(app: &'a App, chat: &'a Chat, m: &'a ChatMessage, p: Pal) ->
             let mut meta = row![text(name).size(14).font(SEMIBOLD).color(p.text)].spacing(8).align_y(Alignment::Center);
             if let Some(stage) = m.stage {
                 let tint = match stage {
-                    Stage::Critique => Color::from_rgb8(0xd9, 0xa4, 0x41),
+                    Stage::Critique | Stage::CodeReview => Color::from_rgb8(0xd9, 0xa4, 0x41),
+                    Stage::Block => p.danger,
                     Stage::Final => Color::from_rgb8(0x3f, 0xb9, 0x8a),
                     _ => p.accent,
                 };
@@ -439,19 +447,50 @@ fn message_view<'a>(app: &'a App, chat: &'a Chat, m: &'a ChatMessage, p: Pal) ->
             } else if !m.images.is_empty() {
                 images(&m.images, 380.0)
             } else if m.pending && (kind == Some(ModelKind::Image) || app.painting.contains(&m.id)) {
-                typing(app, "Painting", p)
+                typing(app, "Painting".into(), p)
             } else {
-                match (app.rendered.get(&m.id), conductor::display_text(&m.content)) {
+                let activity = app.activity.get(&m.id).filter(|_| m.pending);
+                let label = activity.map(|(since, a)| a.label(*since));
+                let body: Element<'a, Message> = match (app.rendered.get(&m.id), conductor::display_text(&m.content)) {
                     (_, Shown::Waiting { thinking }) if m.pending => {
-                        typing(app, if thinking { "Thinking" } else { "" }, p)
+                        let fallback = if thinking { "Thinking" } else { "" };
+                        typing(app, label.clone().unwrap_or_else(|| fallback.into()), p)
                     }
                     (Some(r), _) => markdown_view(&r.content, p),
                     (None, Shown::Text(t)) => text(t.into_owned()).size(15).color(p.text).into(),
                     (None, Shown::Waiting { .. }) => text("").into(),
+                };
+                // While it runs commands or waits for an OK, say so under what it wrote.
+                match activity {
+                    Some((since, a @ (crate::app::Activity::Running(_) | crate::app::Activity::WaitingForOk)))
+                        if !matches!(conductor::display_text(&m.content), Shown::Waiting { .. }) =>
+                    {
+                        column![body, typing(app, a.label(*since), p)].spacing(4).into()
+                    }
+                    Some((since, a)) if since.elapsed().as_secs() >= 5
+                        && !matches!(conductor::display_text(&m.content), Shown::Waiting { .. }) =>
+                    {
+                        column![body, text(a.label(*since)).size(11.5).color(p.faint)].spacing(4).into()
+                    }
+                    _ => body,
                 }
             };
 
-            let mut body = column![meta, content].spacing(6).width(Length::Fill);
+            let mut body = column![meta].spacing(6).width(Length::Fill);
+            if !m.looked.is_empty() {
+                body = body.push(
+                    row![
+                        style::icon(Icon::Eye, 12.0, p.faint),
+                        text(truncate(&m.looked.join("  ·  "), 160)).size(12).color(p.faint),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                );
+            }
+            body = body.push(content);
+            if !m.files.is_empty() {
+                body = body.push(written_files(m, app.is_busy(&chat.id), p));
+            }
             let decided: Vec<_> = chat.project.decisions.iter().filter(|d| d.source == m.id).collect();
             if !decided.is_empty() {
                 body = body.push(
@@ -504,7 +543,7 @@ fn markdown_view<'a>(content: &'a markdown::Content, p: Pal) -> Element<'a, Mess
         .into()
 }
 
-fn typing<'a>(app: &App, label: &'a str, p: Pal) -> Element<'a, Message> {
+fn typing<'a>(app: &App, label: String, p: Pal) -> Element<'a, Message> {
     let dots = row((0..3).map(|i| {
         let active = app.tick % 3 == i;
         container(text(""))
@@ -614,11 +653,16 @@ fn composer<'a>(app: &'a App, chat: &'a Chat, busy: bool, p: Pal) -> Element<'a,
 
     let chat_models = chat.participants.iter().filter(|x| x.enabled && x.kind == ModelKind::Chat).count();
     let has_plan = chat.messages.iter().any(|m| m.stage.is_some());
+    let built = chat.messages.iter().any(|m| !m.files.is_empty());
     let (label, tip, action) = if code {
         (
-            "Review again",
-            "Have the reviewers check the latest plan again, then the driver answers",
-            (!busy && !chat.reviewers().is_empty() && has_plan).then_some(Message::AnotherRound),
+            if built { "Keep building" } else { "Build it" },
+            if built {
+                "The driver builds the next part of the plan into the folder, then the others review the code"
+            } else {
+                "The driver writes the agreed plan into the project folder, then the others review the code"
+            },
+            (!busy && has_plan).then_some(Message::Build),
         )
     } else {
         (
@@ -719,5 +763,193 @@ fn project_menu<'a>(app: &'a App, chat: &'a Chat, p: Pal) -> Element<'a, Message
     ]
     .spacing(6)
     .align_y(Alignment::Center)
+    .into()
+}
+
+/// The files a build reply saved, each opening in the side panel.
+fn written_files<'a>(m: &'a ChatMessage, busy: bool, p: Pal) -> Element<'a, Message> {
+    let files = &m.files;
+    let green = super::project::verdict_color(crate::data::Verdict::Adopted, p);
+    let list = column(files.iter().map(|f| {
+        let mut line = row![style::icon(Icon::File, 13.0, p.muted), text(f).size(13).font(Font::MONOSPACE).color(p.text)]
+            .spacing(8)
+            .align_y(Alignment::Center);
+        if let Some(c) = m.changes.iter().find(|c| &c.path == f) {
+            if c.backup.is_none() {
+                line = line.push(text("new").size(11.5).color(p.faint));
+            }
+            if c.added > 0 {
+                line = line.push(text(format!("+{}", c.added)).size(11.5).font(Font::MONOSPACE).color(green));
+            }
+            if c.removed > 0 {
+                line = line.push(text(format!("−{}", c.removed)).size(11.5).font(Font::MONOSPACE).color(p.danger));
+            }
+        }
+        button(line)
+            .padding([4, 8])
+            .style(style::ghost(p))
+            .on_press(Message::OpenDiff { message_id: m.id.clone(), path: f.clone() })
+            .into()
+    }))
+    .spacing(1);
+    container(
+        column![
+            {
+                let n = files.len();
+                let plural = if n == 1 { "" } else { "s" };
+                let mut head = row![
+                    if m.undone {
+                        style::icon(Icon::Back, 13.0, p.faint)
+                    } else {
+                        style::icon(Icon::Check, 13.0, super::project::verdict_color(crate::data::Verdict::Adopted, p))
+                    },
+                    text(if m.undone { format!("Undone: {n} file{plural} put back") } else { format!("Saved {n} file{plural} to the project") })
+                        .size(12)
+                        .font(SEMIBOLD)
+                        .color(p.muted),
+                    space::horizontal(),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center);
+                if !m.undone && !m.changes.is_empty() {
+                    head = head.push(tooltip(
+                        button(
+                            row![style::icon(Icon::Back, 12.0, p.muted), text("Undo").size(12)]
+                                .spacing(5)
+                                .align_y(Alignment::Center),
+                        )
+                        .padding([3, 9])
+                        .style(style::ghost(p))
+                        .on_press_maybe((!busy).then(|| Message::Undo(m.id.clone()))),
+                        container(text("Put these files back as they were before this step (later steps are undone too)").size(12).color(p.text))
+                            .padding([5, 9])
+                            .style(style::panel(p, 8.0)),
+                        tooltip::Position::Top,
+                    ));
+                }
+                head
+            },
+            list,
+        ]
+        .spacing(6),
+    )
+    .padding([10, 10])
+    .width(Length::Fill)
+    .style(style::panel(p, 12.0))
+    .into()
+}
+
+/// A model wants to run commands: the human allows or denies them.
+fn permission_card<'a>(run: &'a crate::app::PendingRun, chat: &'a Chat, p: Pal) -> Element<'a, Message> {
+    use crate::app::Allow;
+    let rules: Option<Vec<String>> = run.commands.iter().map(|c| crate::project::allow_rule(c)).collect();
+    let folder = chat.project.folder.as_deref().map(crate::project::name).unwrap_or_default();
+    let commands = column(run.commands.iter().map(|c| {
+        container(text(format!("$ {c}")).size(13).font(Font::MONOSPACE).color(p.text))
+            .padding([8, 10])
+            .width(Length::Fill)
+            .style(style::panel(p, 8.0))
+            .into()
+    }))
+    .spacing(6);
+    let mut buttons = row![
+        button(text("Allow once").size(13).font(SEMIBOLD))
+            .padding([7, 14])
+            .style(style::primary(p))
+            .on_press(Message::AllowRun(Allow::Once)),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+    if let Some(rules) = rules {
+        buttons = buttons.push(
+            button(text(format!("Always allow {}", rules.join(", "))).size(13))
+                .padding([7, 14])
+                .style(style::secondary(p))
+                .on_press(Message::AllowRun(Allow::Always)),
+        );
+    }
+    buttons = buttons.push(space::horizontal()).push(
+        button(text("Don't run").size(13))
+            .padding([7, 14])
+            .style(style::danger_ghost(p))
+            .on_press(Message::AllowRun(Allow::Deny)),
+    );
+    container(
+        column![
+            row![
+                style::icon(Icon::Code, 15.0, p.accent),
+                text(format!(
+                    "{} wants to run {} in {folder}",
+                    run.name,
+                    if run.commands.len() == 1 { "a command" } else { "some commands" }
+                ))
+                .size(14)
+                .font(SEMIBOLD)
+                .color(p.text),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+            commands,
+            buttons,
+        ]
+        .spacing(12),
+    )
+    .padding(18)
+    .style(move |_| container::Style {
+        background: Some(p.surface.into()),
+        border: iced::Border { color: p.accent, width: 1.0, radius: 14.0.into() },
+        ..Default::default()
+    })
+    .into()
+}
+
+/// Reviewers still block the code after the fix rounds: the human decides.
+fn block_card<'a>(blocked: &'a [(String, String)], busy: bool, p: Pal) -> Element<'a, Message> {
+    use crate::app::BlockChoice;
+    let reasons = column(blocked.iter().map(|(who, why)| {
+        column![
+            text(format!("{who} blocks")).size(12.5).font(SEMIBOLD).color(p.danger),
+            text(truncate(why, 600)).size(13.5).color(p.text),
+        ]
+        .spacing(4)
+        .into()
+    }))
+    .spacing(10);
+    container(
+        column![
+            row![
+                style::icon(Icon::X, 15.0, p.danger),
+                text("Still blocked after two rounds of fixes").size(14).font(SEMIBOLD).color(p.text),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+            reasons,
+            row![
+                button(text("Fix again").size(13).font(SEMIBOLD))
+                    .padding([7, 14])
+                    .style(style::primary(p))
+                    .on_press_maybe((!busy).then_some(Message::ResolveBlock(BlockChoice::FixAgain))),
+                button(text("Keep it anyway").size(13))
+                    .padding([7, 14])
+                    .style(style::secondary(p))
+                    .on_press_maybe((!busy).then_some(Message::ResolveBlock(BlockChoice::Keep))),
+                space::horizontal(),
+                button(text("Undo this step").size(13))
+                    .padding([7, 14])
+                    .style(style::danger_ghost(p))
+                    .on_press_maybe((!busy).then_some(Message::ResolveBlock(BlockChoice::Undo))),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+            text("Or type what you want instead below.").size(12).color(p.faint),
+        ]
+        .spacing(12),
+    )
+    .padding(18)
+    .style(move |_| container::Style {
+        background: Some(p.surface.into()),
+        border: iced::Border { color: p.danger, width: 1.0, radius: 14.0.into() },
+        ..Default::default()
+    })
     .into()
 }

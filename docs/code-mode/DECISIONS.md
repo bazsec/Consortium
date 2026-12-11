@@ -1,0 +1,29 @@
+# Decisions
+
+## Text protocol for tools, not provider tool-calling
+The driver asks for actions with plain-text blocks (`FILE:`, `EDIT:`, later `READ:`, `RUN:`) that the app parses.
+- Why: Consortium mixes five providers (OpenAI, Anthropic, Gemini, xAI, Together) whose tool-calling formats and reliability differ, especially among open models on Together. One text protocol works the same for every model, and every model can be the driver.
+- Rejected: native tool calling per provider. Better structure, but five formats to maintain and some Together models handle it poorly. Revisit if text parsing proves unreliable.
+
+## Whole files are saved with a backup
+Overwritten files are copied to `.consortium/history/<time>/` in the project first, and writes can't leave the project folder (no `..`, absolute paths, symlinks out, `.git`).
+- Rejected: writing without backups (no undo), or asking before every write (too slow for building a game).
+
+## One review round per build step
+Build → code review → fix, then stop. "Keep building" starts the next milestone.
+- Why: bounds cost and time per step; the human stays in control between milestones.
+
+## Undo rewinds a step and everything after it
+Undo on a reply restores files to how they were before that reply, undoing later replies too (newest first), like Claude Code's rewind.
+- Why: undoing only a middle step while later steps changed the same files gives an inconsistent project.
+- Safety: the files as they were just before the undo are backed up, so nothing is lost.
+- Rejected: git-based undo for now. Many projects aren't git repos; git integration comes later (#10) and can sit on top.
+
+## Command permissions are per chat, and some commands are never "always allowed"
+"Always allow" saves a rule like `cargo test` (tool + subcommand) or `ls` (single tool) on the chat. Compound commands (`;`, `&&`, `|`, redirects, `$(…)`) and risky tools (rm, sudo, mv, curl, wget, ssh, kill, git push/reset/clean/checkout/rebase) are asked about every time.
+- Rejected: a global allow-list (one project's trust shouldn't carry to another).
+
+## A small built-in list of commands needs no permission
+Read-only and syntax-check commands (ls, cat, grep, find without -exec/-delete, node --check, py_compile, git status/diff/log/show) run without asking, but only with arguments inside the project (no absolute paths, `~`, `..` or `$`) and never compound.
+- Why: asking before every `ls` makes the models hesitant and the human click-tired; Claude Code allows read-only commands by default.
+- Rejected: auto-allowing tests and builds. They run project code (build scripts, test bodies), so they still need one "Always allow".

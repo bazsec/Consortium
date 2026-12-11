@@ -103,7 +103,113 @@ enum Step {
     Critiquing,
     Responding,
     Settling,
+    Building,
+    CodeReviewing,
+    Fixing,
 }
+
+impl Step {
+    /// What the header says while this step runs.
+    fn label(self) -> &'static str {
+        match self {
+            Step::Planning => "Planning",
+            Step::Critiquing => "Reviewing the plan",
+            Step::Responding | Step::Settling => "Settling the plan",
+            Step::Building => "Building",
+            Step::CodeReviewing => "Reviewing the code",
+            Step::Fixing => "Fixing",
+        }
+    }
+}
+
+/// A Code mode reply that is looking things up before it answers.
+struct Lookups {
+    cue: Cue,
+    /// The reply's earlier rounds and the app's answers, replayed each round.
+    turns: Vec<api::Turn>,
+    rounds: u8,
+}
+
+/// Commands a reply asked to run, waiting for the human's OK or running.
+#[derive(Debug, Clone)]
+pub struct PendingRun {
+    pub chat_id: String,
+    pub message_id: String,
+    key: String,
+    /// Who asked.
+    pub name: String,
+    folder: PathBuf,
+    raw: String,
+    labels: Vec<String>,
+    results: Vec<String>,
+    pub commands: Vec<String>,
+}
+
+/// One command in a chat's terminal panel.
+#[derive(Debug, Clone)]
+pub struct RunLog {
+    pub cmd: String,
+    pub output: String,
+    pub code: Option<i32>,
+    pub running: bool,
+}
+
+/// Progress from running a reply's commands.
+#[derive(Debug, Clone)]
+enum RunEvent {
+    /// Output from the terminal entry at this index.
+    Output(usize, String),
+    Done(Vec<(String, project::RunResult)>),
+}
+
+/// What to do about code the reviewers still block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlockChoice {
+    FixAgain,
+    Keep,
+    Undo,
+}
+
+/// The human's answer to a command request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Allow {
+    Once,
+    Always,
+    Deny,
+}
+
+/// What a pending reply is doing right now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Activity {
+    Thinking,
+    Writing,
+    Running(String),
+    WaitingForOk,
+}
+
+impl Activity {
+    /// "Running `node --test` · 12s"
+    pub fn label(&self, since: std::time::Instant) -> String {
+        let what = match self {
+            Activity::Thinking => "Thinking".to_string(),
+            Activity::Writing => "Writing".to_string(),
+            Activity::Running(cmd) => format!("Running {}", crate::views::truncate(cmd, 48)),
+            Activity::WaitingForOk => "Waiting for your OK".to_string(),
+        };
+        let secs = since.elapsed().as_secs();
+        match secs {
+            0..5 => what,
+            5..60 => format!("{what} · {secs}s"),
+            _ => format!("{what} · {}m {:02}s", secs / 60, secs % 60),
+        }
+    }
+}
+
+/// Fix-and-review-again rounds before a blocked step goes to the human.
+const MAX_FIX_ROUNDS: u8 = 2;
+
+/// Lookup rounds a single reply may take before it has to answer.
+const MAX_LOOKUP_ROUNDS: u8 = 8;
 
 struct Review {
     step: Step,
@@ -131,6 +237,7 @@ pub enum PanelTab {
     #[default]
     Files,
     Decisions,
+    Terminal,
 }
 
 pub struct App {
@@ -162,6 +269,17 @@ pub struct App {
     queue: VecDeque<Turn>,
     titling: Vec<String>,
     reviews: HashMap<String, Review>, // chat id -> review loop
+    lookups: HashMap<String, Lookups>, // message id -> lookups so far
+    /// When each pending reply started, and what it's doing now.
+    pub activity: HashMap<String, (std::time::Instant, Activity)>,
+    /// Fix rounds so far in a chat's current build step.
+    fix_rounds: HashMap<String, u8>,
+    /// Commands waiting for the human's OK, by chat.
+    pub permission: HashMap<String, VecDeque<PendingRun>>,
+    /// Commands running for a chat, so Stop can end them.
+    commands: HashMap<String, (String, Handle)>, // message id -> (chat id, task)
+    /// Each chat's command history, for the Terminal panel.
+    pub terminal: HashMap<String, Vec<RunLog>>,
 
     /// Code mode panel for the current chat.
     pub files: Vec<String>,
@@ -170,6 +288,8 @@ pub struct App {
     pub updater: Updater,
     /// (relative path, contents) of the file being previewed.
     pub preview: Option<(String, String)>,
+    /// (file, rows) of the diff being shown; no rows if it's too large.
+    pub diff_view: Option<(String, Option<Vec<crate::diff::Row>>)>,
 
     pub picker: Option<Picker>,
     pub settings_open: bool,
@@ -225,9 +345,21 @@ pub enum Message {
     CycleDriver,
     Choose(usize),
     AnotherRound,
+    Build,
+    AllowRun(Allow),
+    /// Roll back this reply's file changes and every later reply's.
+    Undo(String),
+    /// The human's answer when reviewers still block the code.
+    ResolveBlock(BlockChoice),
+    /// Forget an "always allow" rule.
+    RemoveRule(String),
+    CommandsRan { run: PendingRun, outcomes: Vec<(String, project::RunResult)> },
+    CommandOutput { chat_id: String, index: usize, chunk: String },
     PanelTab(PanelTab),
     RefreshFiles,
     OpenFile(String),
+    /// Show what a reply changed in one file.
+    OpenDiff { message_id: String, path: String },
     CloseFile,
     // Updates
     CheckUpdates { manual: bool },
@@ -296,11 +428,18 @@ impl App {
             queue: VecDeque::new(),
             titling: Vec::new(),
             reviews: HashMap::new(),
+            lookups: HashMap::new(),
+            fix_rounds: HashMap::new(),
+            activity: HashMap::new(),
+            permission: HashMap::new(),
+            commands: HashMap::new(),
+            terminal: HashMap::new(),
             files: Vec::new(),
             files_for: None,
             panel_tab: PanelTab::default(),
             updater: Updater::Idle,
             preview: None,
+            diff_view: None,
             picker: None,
             settings_open: false,
             show_keys: false,
@@ -349,6 +488,8 @@ impl App {
         self.running.values().any(|(c, _)| c == chat_id)
             || self.queue.iter().any(|t| t.chat_id == chat_id)
             || self.reviews.contains_key(chat_id)
+            || self.permission.get(chat_id).is_some_and(|q| !q.is_empty())
+            || self.commands.values().any(|(c, _)| c == chat_id)
     }
 
     /// Keeps the file list in step with the current chat's project folder.
@@ -361,6 +502,7 @@ impl App {
             self.files = folder.as_deref().map(project::list_files).unwrap_or_default();
             self.files_for = folder;
             self.preview = None;
+            self.diff_view = None;
         }
     }
 
@@ -689,8 +831,9 @@ impl App {
         let images = std::mem::take(&mut self.attachments);
         self.composer = text_editor::Content::new();
         let Some(chat) = self.chat_mut(&chat_id) else { return Task::none() };
-        // A new message supersedes an open question.
+        // A new message supersedes an open question or block.
         chat.project.question = None;
+        chat.project.blocked.clear();
         chat.messages.push(ChatMessage {
             id: data::new_id(),
             author: Author::User,
@@ -700,6 +843,10 @@ impl App {
             error: false,
             pending: false,
             stage: None,
+            files: Vec::new(),
+            looked: Vec::new(),
+            changes: Vec::new(),
+            undone: false,
         });
         let responders: Vec<(String, ModelKind)> = conductor::responders(chat, &text)
             .into_iter()
@@ -796,7 +943,19 @@ impl App {
             Step::Responding => (vec![driver], Cue::Respond),
             Step::Settling => (vec![driver], Cue::Settle),
             Step::Critiquing => (chat.reviewers().iter().map(|p| p.key()).collect(), Cue::Critique),
+            Step::Building => (vec![driver], Cue::Build),
+            Step::Fixing => (vec![driver], Cue::Fix),
+            Step::CodeReviewing => (chat.reviewers().iter().map(|p| p.key()).collect(), Cue::ReviewCode),
         };
+        if matches!(step, Step::Building) {
+            self.fix_rounds.remove(chat_id);
+        }
+        if matches!(step, Step::Building) && chat.project.folder.is_none() {
+            let name = chat.driver().map(|d| d.name.clone()).unwrap_or_default();
+            self.reviews.remove(chat_id);
+            self.save_chat(chat_id);
+            return self.notify(format!("Choose a project folder so {name} can write the code."));
+        }
         if keys.is_empty() {
             self.reviews.remove(chat_id);
             self.save_chat(chat_id);
@@ -845,7 +1004,8 @@ impl App {
                 if objections > 0 {
                     return self.begin_step(chat_id, Step::Responding);
                 }
-                if last(&[Stage::Approve]) > 0 {
+                let approved = last(&[Stage::Approve]) > 0;
+                if approved {
                     let names: Vec<String> = round
                         .iter()
                         .rev()
@@ -872,10 +1032,70 @@ impl App {
                     if let Some(c) = self.chat_mut(chat_id) {
                         c.project.decisions.push(decision);
                     }
+                    return self.begin_step(chat_id, Step::Building);
                 }
                 self.end_review(chat_id)
             }
-            Step::Responding | Step::Settling => self.end_review(chat_id),
+            Step::Responding | Step::Settling => {
+                // A question for the human waits for their answer; otherwise
+                // the plan is settled and the driver builds it.
+                let ok = chat.messages.last().is_some_and(|m| m.stage.is_some() && !m.error);
+                if !ok || chat.project.question.is_some() {
+                    return self.end_review(chat_id);
+                }
+                self.begin_step(chat_id, Step::Building)
+            }
+            Step::Building => {
+                let wrote = chat
+                    .messages
+                    .last()
+                    .is_some_and(|m| m.stage == Some(Stage::Build) && !m.error && !m.files.is_empty());
+                if wrote { self.begin_step(chat_id, Step::CodeReviewing) } else { self.end_review(chat_id) }
+            }
+            Step::CodeReviewing => {
+                let round: Vec<&ChatMessage> = chat
+                    .messages
+                    .iter()
+                    .rev()
+                    .take_while(|m| matches!(m.stage, Some(Stage::CodeReview | Stage::Approve | Stage::Block)) || m.error)
+                    .filter(|m| !m.error)
+                    .collect();
+                let objections = round.iter().filter(|m| matches!(m.stage, Some(Stage::CodeReview | Stage::Block))).count();
+                let blocks: Vec<(String, String)> = round
+                    .iter()
+                    .filter(|m| m.stage == Some(Stage::Block))
+                    .filter_map(|m| match &m.author {
+                        Author::Model { name, .. } => Some((name.clone(), m.content.clone())),
+                        Author::User => None,
+                    })
+                    .collect();
+                let rounds = self.fix_rounds.get(chat_id).copied().unwrap_or(0);
+                if !blocks.is_empty() && rounds >= MAX_FIX_ROUNDS {
+                    // Still blocked after the fixes: the human decides.
+                    if let Some(c) = self.chat_mut(chat_id) {
+                        c.project.blocked = blocks;
+                    }
+                    return self.end_review(chat_id);
+                }
+                if objections > 0 {
+                    *self.fix_rounds.entry(chat_id.to_string()).or_default() += 1;
+                    self.begin_step(chat_id, Step::Fixing)
+                } else {
+                    self.end_review(chat_id)
+                }
+            }
+            Step::Fixing => {
+                // Blocked code gets reviewed again after the fix.
+                let blocked = chat
+                    .messages
+                    .iter()
+                    .rev()
+                    .skip_while(|m| matches!(m.stage, Some(Stage::Fix)) || m.error)
+                    .take_while(|m| matches!(m.stage, Some(Stage::CodeReview | Stage::Approve | Stage::Block)) || m.error)
+                    .any(|m| m.stage == Some(Stage::Block));
+                let fixed = chat.messages.last().is_some_and(|m| m.stage == Some(Stage::Fix) && !m.error);
+                if blocked && fixed { self.begin_step(chat_id, Step::CodeReviewing) } else { self.end_review(chat_id) }
+            }
         }
     }
 
@@ -907,6 +1127,10 @@ impl App {
             error: false,
             pending: true,
             stage,
+            files: Vec::new(),
+            looked: Vec::new(),
+            changes: Vec::new(),
+            undone: false,
         });
         Some(id)
     }
@@ -922,6 +1146,11 @@ impl App {
     }
 
     fn start_turn(&mut self, chat_id: &str, key: &str, cue: Cue) -> Task<Message> {
+        self.stream_turn(chat_id, key, cue, None)
+    }
+
+    /// Streams a reply. `reuse` continues an existing reply after its lookups.
+    fn stream_turn(&mut self, chat_id: &str, key: &str, cue: Cue, reuse: Option<String>) -> Task<Message> {
         let user_name = self.user_name();
         let Some(chat) = self.chats.iter().find(|c| c.id == chat_id) else { return Task::none() };
         let Some(me) = chat.participants.iter().find(|p| p.key() == key) else { return Task::none() };
@@ -929,16 +1158,64 @@ impl App {
             (Workspace::Code, Some(folder)) => project::list_files(folder),
             _ => Vec::new(),
         };
-        let mut request = conductor::build_request(chat, me, &user_name, &self.settings.user_bio, cue, &files);
-        let (provider, model_id) = (me.provider, me.model_id.clone());
-        request.max_tokens = self.model(key).and_then(|m| m.max_output).map(|t| t.min(16000));
-        let api_key = self.key_for(provider);
-        let Some(message_id) = self.placeholder(chat_id, key, cue.stage()) else { return Task::none() };
-        if cue.stage().is_some()
-            && let Some(r) = self.reviews.get_mut(chat_id)
+        let needs_code = matches!(cue, Cue::Build | Cue::ReviewCode | Cue::Fix);
+        let mut code = match (&chat.project.folder, needs_code) {
+            (Some(folder), true) => project::snapshot(folder),
+            _ => String::new(),
+        };
+        // Reviewers also see how the latest commands went.
+        if cue == Cue::ReviewCode
+            && let Some(log) = self.terminal.get(chat_id)
         {
-            r.waiting.insert(message_id.clone());
+            let recent: Vec<String> = log
+                .iter()
+                .filter(|e| !e.running)
+                .rev()
+                .take(3)
+                .map(|e| {
+                    let r = project::RunResult { code: e.code, output: e.output.clone(), timed_out: false };
+                    project::run_report(&e.cmd, &r)
+                })
+                .collect();
+            if !recent.is_empty() {
+                code.push_str("\n\nLatest command results (newest first):\n\n");
+                code.push_str(&recent.join("\n\n"));
+            }
         }
+        let mut request =
+            conductor::build_request(chat, me, &user_name, &self.settings.user_bio, cue, &files, &code);
+        let (provider, model_id) = (me.provider, me.model_id.clone());
+        let cap = self.model(key).and_then(|m| m.max_output);
+        request.max_tokens = if cue.writes_files() {
+            // Whole files need room.
+            Some(cap.unwrap_or(32_000).min(64_000))
+        } else {
+            cap.map(|t| t.min(16000))
+        };
+        let looks_up = chat.workspace == Workspace::Code && chat.project.folder.is_some();
+        let api_key = self.key_for(provider);
+        let message_id = match reuse {
+            Some(id) => {
+                if let Some(l) = self.lookups.get(&id) {
+                    request.turns.extend(l.turns.iter().cloned());
+                }
+                id
+            }
+            None => {
+                let Some(id) = self.placeholder(chat_id, key, cue.stage()) else { return Task::none() };
+                if cue.stage().is_some()
+                    && let Some(r) = self.reviews.get_mut(chat_id)
+                {
+                    r.waiting.insert(id.clone());
+                }
+                if looks_up {
+                    self.lookups.insert(id.clone(), Lookups { cue, turns: Vec::new(), rounds: 0 });
+                }
+                self.activity.insert(id.clone(), (std::time::Instant::now(), Activity::Thinking));
+                id
+            }
+        };
+        self.set_activity(&message_id, Activity::Thinking);
         let api_key = match api_key {
             Ok(k) => k,
             Err(e) => {
@@ -993,6 +1270,13 @@ impl App {
 
     /// Finishes a reply: drops silent/empty ones, then starts the next queued turn.
     fn finish(&mut self, message_id: &str, error: Option<String>) -> Task<Message> {
+        if error.is_none()
+            && let Some(task) = self.answer_lookups(message_id)
+        {
+            return task;
+        }
+        self.lookups.remove(message_id);
+        self.activity.remove(message_id);
         let was_painting = self.painting.remove(message_id);
         if let Some(e) = &error
             && api::is_access_error(e)
@@ -1002,6 +1286,12 @@ impl App {
         }
         let mut decisions = Vec::new();
         let mut question = None;
+        let folder = self
+            .running
+            .get(message_id)
+            .and_then(|(c, _)| self.chats.iter().find(|x| &x.id == c))
+            .and_then(|c| c.project.folder.clone());
+        let mut wrote_files = false;
         let Some((chat_id, message)) = self.find_message(message_id) else { return Task::none() };
         message.pending = false;
         let remove = match error {
@@ -1018,7 +1308,53 @@ impl App {
                     question = q;
                 }
                 message.content = conductor::final_text(&raw);
-                if message.stage == Some(Stage::Critique)
+                if matches!(message.stage, Some(Stage::Build | Stage::Fix)) {
+                    let (prose, files, cut) = project::parse_files(&message.content);
+                    let mut notes = Vec::new();
+                    match &folder {
+                        Some(folder) if !files.is_empty() => {
+                            let (written, refused, changes) = project::write_files_tracked(folder, &files);
+                            for c in changes {
+                                match message.changes.iter_mut().find(|x| x.path == c.path) {
+                                    Some(first) => project::merge_change(folder, first, c),
+                                    None => message.changes.push(c),
+                                }
+                            }
+                            if !refused.is_empty() {
+                                notes.push(format!("Not written: {}.", refused.join(", ")));
+                            }
+                            wrote_files = !written.is_empty();
+                            for f in written {
+                                if !message.files.contains(&f) {
+                                    message.files.push(f);
+                                }
+                            }
+                        }
+                        None if !files.is_empty() => notes.push("No project folder is chosen, so nothing was saved.".into()),
+                        _ => {}
+                    }
+                    if !cut.is_empty() {
+                        notes.push(format!(
+                            "The reply was cut off while writing {}, so that file wasn't saved.",
+                            cut.join(", ")
+                        ));
+                    }
+                    if files.is_empty() && cut.is_empty() && message.files.is_empty() {
+                        notes.push("No files came back in this reply.".into());
+                    }
+                    message.content = if notes.is_empty() {
+                        prose
+                    } else {
+                        format!("{prose}\n\n> {}", notes.join(" "))
+                    };
+                }
+                if message.stage == Some(Stage::CodeReview)
+                    && let Some(reasons) = conductor::blocking(&message.content)
+                {
+                    message.stage = Some(Stage::Block);
+                    message.content = reasons;
+                }
+                if matches!(message.stage, Some(Stage::Critique | Stage::CodeReview))
                     && let Some(note) = conductor::approval(&message.content)
                 {
                     message.stage = Some(Stage::Approve);
@@ -1032,6 +1368,9 @@ impl App {
         };
         let final_content = message.content.clone();
         self.running.remove(message_id);
+        if wrote_files {
+            self.refresh_files();
+        }
         if (!decisions.is_empty() || question.is_some())
             && let Some(chat) = self.chat_mut(&chat_id)
         {
@@ -1064,6 +1403,168 @@ impl App {
         }
         self.save_chat(&chat_id);
         Task::batch([next, self.maybe_title(&chat_id)])
+    }
+
+    /// If a reply asked to read, search or run things in the project,
+    /// answers it and lets the same reply carry on. None when there's
+    /// nothing to look up.
+    fn answer_lookups(&mut self, message_id: &str) -> Option<Task<Message>> {
+        let rounds = self.lookups.get(message_id)?.rounds;
+        let (chat_id, _) = self.running.get(message_id)?.clone();
+        let chat = self.chats.iter().find(|c| c.id == chat_id)?;
+        let folder = chat.project.folder.clone()?;
+        let allowed = chat.project.allowed.clone();
+        let message = chat.messages.iter().find(|m| m.id == message_id)?;
+        let Author::Model { provider, model_id, name, .. } = &message.author else { return None };
+        let (key, name) = (data::model_key(*provider, model_id), name.clone());
+        let raw = conductor::final_text(&message.content);
+        let asked = project::parse_lookups(&raw);
+        if asked.is_empty() {
+            return None;
+        }
+        self.running.remove(message_id);
+        // Files come first, so a reply can change code and then test it.
+        let mut saved_note = Vec::new();
+        let (_, blocks, _) = project::parse_files(&raw);
+        if !blocks.is_empty() {
+            let (written, refused, changes) = project::write_files_tracked(&folder, &blocks);
+            if !written.is_empty() {
+                saved_note.push(format!("Saved: {}.", written.join(", ")));
+            }
+            if !refused.is_empty() {
+                saved_note.push(format!("Not saved: {}.", refused.join(", ")));
+            }
+            if let Some(m) = self.chat_mut(&chat_id).and_then(|c| c.messages.iter_mut().find(|m| m.id == message_id)) {
+                for c in changes {
+                    match m.changes.iter_mut().find(|x| x.path == c.path) {
+                        Some(first) => project::merge_change(&folder, first, c),
+                        None => m.changes.push(c),
+                    }
+                }
+                for f in written {
+                    if !m.files.contains(&f) {
+                        m.files.push(f);
+                    }
+                }
+            }
+            self.refresh_files();
+        }
+        if rounds >= MAX_LOOKUP_ROUNDS {
+            let note = "(App: that's the limit on lookups for this reply. Answer now with what you have.)";
+            return Some(self.carry_on(&chat_id, message_id, &key, raw, Vec::new(), vec![note.into()]));
+        }
+        let mut labels = Vec::new();
+        let mut results = saved_note;
+        let mut commands = Vec::new();
+        for l in &asked {
+            match l {
+                project::Lookup::Run(cmd) => commands.push(cmd.clone()),
+                other => {
+                    let (label, result) = project::run_lookup(&folder, other);
+                    labels.push(label);
+                    results.push(result);
+                }
+            }
+        }
+        if commands.is_empty() {
+            return Some(self.carry_on(&chat_id, message_id, &key, raw, labels, results));
+        }
+        let run = PendingRun {
+            chat_id: chat_id.clone(),
+            message_id: message_id.to_string(),
+            key,
+            name,
+            folder,
+            raw,
+            labels,
+            results,
+            commands,
+        };
+        if run.commands.iter().all(|c| project::is_allowed(&allowed, c)) {
+            Some(self.run_commands(run))
+        } else {
+            self.set_activity(message_id, Activity::WaitingForOk);
+            self.permission.entry(chat_id).or_default().push_back(run);
+            Some(operation::snap_to_end(MESSAGES_SCROLL))
+        }
+    }
+
+    /// The Code mode step a chat is in, for the header.
+    pub fn step_label(&self, chat_id: &str) -> Option<&'static str> {
+        self.reviews.get(chat_id).map(|r| r.step.label())
+    }
+
+    /// Updates what a pending reply is doing, keeping when it started.
+    fn set_activity(&mut self, message_id: &str, activity: Activity) {
+        if let Some((_, current)) = self.activity.get_mut(message_id) {
+            *current = activity;
+        }
+    }
+
+    /// Runs the commands a reply asked for, then lets it carry on.
+    fn run_commands(&mut self, run: PendingRun) -> Task<Message> {
+        let log = self.terminal.entry(run.chat_id.clone()).or_default();
+        let base = log.len();
+        for cmd in &run.commands {
+            log.push(RunLog { cmd: cmd.clone(), output: String::new(), code: None, running: true });
+        }
+        if self.current.as_deref() == Some(run.chat_id.as_str()) {
+            self.panel_tab = PanelTab::Terminal;
+            self.preview = None;
+        }
+        self.set_activity(&run.message_id, Activity::Running(run.commands.join(" · ")));
+        let (folder, commands) = (run.folder.clone(), run.commands.clone());
+        let (chat_id, message_id) = (run.chat_id.clone(), run.message_id.clone());
+        let stream = iced::stream::channel(64, async move |mut tx: futures::channel::mpsc::Sender<RunEvent>| {
+            let mut out = Vec::new();
+            for (i, cmd) in commands.into_iter().enumerate() {
+                let mut live = tx.clone();
+                let r = project::run_command_live(folder.clone(), cmd.clone(), move |chunk| {
+                    let _ = live.try_send(RunEvent::Output(base + i, chunk));
+                })
+                .await;
+                out.push((cmd, r));
+            }
+            let _ = futures::SinkExt::send(&mut tx, RunEvent::Done(out)).await;
+        });
+        let output_chat = chat_id.clone();
+        let (task, handle) = Task::run(stream, move |event| match event {
+            RunEvent::Output(index, chunk) => Message::CommandOutput { chat_id: output_chat.clone(), index, chunk },
+            RunEvent::Done(outcomes) => Message::CommandsRan { run: run.clone(), outcomes },
+        })
+        .abortable();
+        self.commands.insert(message_id, (chat_id, handle));
+        task
+    }
+
+    /// Feeds lookup results back to a reply and streams the rest of it.
+    fn carry_on(
+        &mut self,
+        chat_id: &str,
+        message_id: &str,
+        key: &str,
+        raw: String,
+        labels: Vec<String>,
+        results: Vec<String>,
+    ) -> Task<Message> {
+        let Some(l) = self.lookups.get_mut(message_id) else { return Task::none() };
+        l.rounds += 1;
+        let cue = l.cue;
+        l.turns.push(api::Turn { role: api::Role::Assistant, text: raw, images: Vec::new() });
+        l.turns.push(api::Turn {
+            role: api::Role::User,
+            text: format!(
+                "(App: here's what you asked for. Carry on with your reply.)\n\n{}",
+                results.join("\n\n")
+            ),
+            images: Vec::new(),
+        });
+        let Some(chat) = self.chat_mut(chat_id) else { return Task::none() };
+        let Some(message) = chat.messages.iter_mut().find(|m| m.id == message_id) else { return Task::none() };
+        message.content.clear();
+        message.looked.extend(labels);
+        self.rendered.remove(message_id);
+        self.stream_turn(chat_id, key, cue, Some(message_id.to_string()))
     }
 
     /// A model turned out not to work with this key: hide it everywhere and
@@ -1125,6 +1626,19 @@ impl App {
         let Some(chat_id) = self.current.clone() else { return Task::none() };
         self.queue.retain(|t| t.chat_id != chat_id);
         self.reviews.remove(&chat_id);
+        self.permission.remove(&chat_id);
+        self.commands.retain(|_, (c, handle)| {
+            if *c == chat_id {
+                handle.abort();
+            }
+            *c != chat_id
+        });
+        if let Some(log) = self.terminal.get_mut(&chat_id) {
+            for e in log.iter_mut().filter(|e| e.running) {
+                e.running = false;
+                e.output = "stopped".into();
+            }
+        }
         let ids: Vec<String> =
             self.running.iter().filter(|(_, (c, _))| *c == chat_id).map(|(id, _)| id.clone()).collect();
         for id in &ids {
@@ -1142,6 +1656,17 @@ impl App {
                 self.running.remove(id);
                 if let Some(chat) = self.chat_mut(&chat_id) {
                     chat.messages.retain(|m| &m.id != id);
+                }
+            }
+        }
+        // Replies paused for lookups or commands: keep what they said.
+        let running = &self.running;
+        if let Some(chat) = self.chats.iter_mut().find(|c| c.id == chat_id) {
+            chat.messages.retain(|m| !(m.pending && !running.contains_key(&m.id) && m.content.trim().is_empty() && m.looked.is_empty()));
+            for m in chat.messages.iter_mut().filter(|m| m.pending && !running.contains_key(&m.id)) {
+                m.pending = false;
+                if m.content.trim().is_empty() {
+                    m.content = "(Stopped.)".into();
                 }
             }
         }
@@ -1500,6 +2025,10 @@ impl App {
                     error: false,
                     pending: false,
                     stage: None,
+                    files: Vec::new(),
+            looked: Vec::new(),
+            changes: Vec::new(),
+            undone: false,
                 });
                 self.save_chat(&id);
                 Task::batch([operation::snap_to_end(MESSAGES_SCROLL), self.begin_step(&id, Step::Settling)])
@@ -1513,6 +2042,205 @@ impl App {
                     c.project.question = None;
                 }
                 Task::batch([operation::snap_to_end(MESSAGES_SCROLL), self.begin_step(&id, Step::Critiquing)])
+            }
+            Message::ResolveBlock(choice) => {
+                let Some(id) = self.current.clone() else { return Task::none() };
+                if self.is_busy(&id) {
+                    return Task::none();
+                }
+                let Some(c) = self.chat_mut(&id) else { return Task::none() };
+                let blocked = std::mem::take(&mut c.project.blocked);
+                if blocked.is_empty() {
+                    return Task::none();
+                }
+                let who = blocked.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>().join(", ");
+                match choice {
+                    BlockChoice::FixAgain => {
+                        self.fix_rounds.remove(&id);
+                        self.save_chat(&id);
+                        Task::batch([operation::snap_to_end(MESSAGES_SCROLL), self.begin_step(&id, Step::Fixing)])
+                    }
+                    BlockChoice::Keep => {
+                        c.project.decisions.push(Decision {
+                            verdict: Verdict::Chosen,
+                            text: "Kept the code despite the block".into(),
+                            by: who,
+                            why: String::new(),
+                            at: data::now(),
+                            source: String::new(),
+                        });
+                        self.save_chat(&id);
+                        Task::none()
+                    }
+                    BlockChoice::Undo => {
+                        // The step began with its build reply.
+                        let build = c
+                            .messages
+                            .iter()
+                            .rev()
+                            .find(|m| m.stage == Some(Stage::Build) && !m.undone && !m.changes.is_empty())
+                            .map(|m| m.id.clone());
+                        self.save_chat(&id);
+                        match build {
+                            Some(mid) => self.update(Message::Undo(mid)),
+                            None => self.notify("There's nothing from this step to undo."),
+                        }
+                    }
+                }
+            }
+            Message::RemoveRule(rule) => {
+                let Some(id) = self.current.clone() else { return Task::none() };
+                if let Some(c) = self.chat_mut(&id) {
+                    c.project.allowed.retain(|r| *r != rule);
+                }
+                self.save_chat(&id);
+                Task::none()
+            }
+            Message::Undo(message_id) => {
+                let Some(id) = self.current.clone() else { return Task::none() };
+                if self.is_busy(&id) {
+                    return Task::none();
+                }
+                let Some(chat) = self.chat_mut(&id) else { return Task::none() };
+                let Some(folder) = chat.project.folder.clone() else { return Task::none() };
+                let Some(start) = chat.messages.iter().position(|m| m.id == message_id) else { return Task::none() };
+                // Newest first, so each file ends up as it was before this reply.
+                let mut changes = Vec::new();
+                let mut undone = Vec::new();
+                for m in chat.messages[start..].iter_mut().rev() {
+                    if m.undone || m.changes.is_empty() {
+                        continue;
+                    }
+                    changes.extend(m.changes.iter().rev().cloned());
+                    undone.extend(m.files.iter().cloned());
+                    m.undone = true;
+                }
+                if changes.is_empty() {
+                    return Task::none();
+                }
+                let problems = project::undo_changes(&folder, &changes);
+                undone.sort();
+                undone.dedup();
+                // The models need to know the files went back.
+                chat.messages.push(ChatMessage {
+                    id: data::new_id(),
+                    author: Author::User,
+                    content: format!(
+                        "(I undid the changes to {}: those files are back to how they were before that step.)",
+                        undone.join(", ")
+                    ),
+                    images: Vec::new(),
+                    timestamp: data::now(),
+                    error: false,
+                    pending: false,
+                    stage: None,
+                    files: Vec::new(),
+                    looked: Vec::new(),
+                    changes: Vec::new(),
+                    undone: false,
+                });
+                self.save_chat(&id);
+                self.refresh_files();
+                self.preview = None;
+                let note = if problems.is_empty() {
+                    format!("Undid changes to {} file{}.", undone.len(), if undone.len() == 1 { "" } else { "s" })
+                } else {
+                    format!("Undid most changes, but not: {}", problems.join(", "))
+                };
+                Task::batch([self.notify(note), operation::snap_to_end(MESSAGES_SCROLL)])
+            }
+            Message::AllowRun(choice) => {
+                let Some(id) = self.current.clone() else { return Task::none() };
+                let Some(mut run) = self.permission.get_mut(&id).and_then(VecDeque::pop_front) else {
+                    return Task::none();
+                };
+                match choice {
+                    Allow::Deny => {
+                        for cmd in run.commands.drain(..) {
+                            run.results.push(format!("RUN `{cmd}`: the human chose not to run this."));
+                        }
+                        let PendingRun { chat_id, message_id, key, raw, labels, results, .. } = run;
+                        self.carry_on(&chat_id, &message_id, &key, raw, labels, results)
+                    }
+                    Allow::Once | Allow::Always => {
+                        if choice == Allow::Always
+                            && let Some(c) = self.chat_mut(&id)
+                        {
+                            for rule in run.commands.iter().filter_map(|cmd| project::allow_rule(cmd)) {
+                                if !c.project.allowed.contains(&rule) {
+                                    c.project.allowed.push(rule);
+                                }
+                            }
+                            self.save_chat(&id);
+                        }
+                        let mut tasks = vec![self.run_commands(run)];
+                        // Other waiting requests the new rule now covers run too.
+                        let allowed = self.chats.iter().find(|c| c.id == id).map(|c| c.project.allowed.clone());
+                        if let (Some(allowed), Some(queue)) = (allowed, self.permission.get_mut(&id)) {
+                            let (ready, wait): (Vec<_>, Vec<_>) = queue
+                                .drain(..)
+                                .partition(|r| r.commands.iter().all(|c| project::is_allowed(&allowed, c)));
+                            queue.extend(wait);
+                            for r in ready {
+                                tasks.push(self.run_commands(r));
+                            }
+                        }
+                        Task::batch(tasks)
+                    }
+                }
+            }
+            Message::CommandOutput { chat_id, index, chunk } => {
+                if let Some(entry) = self.terminal.get_mut(&chat_id).and_then(|log| log.get_mut(index))
+                    && entry.running
+                {
+                    entry.output.push_str(&chunk);
+                    if entry.output.len() > 24_000 {
+                        let mut cut = entry.output.len() - 12_000;
+                        while !entry.output.is_char_boundary(cut) {
+                            cut += 1;
+                        }
+                        entry.output.drain(..cut);
+                    }
+                }
+                Task::none()
+            }
+            Message::CommandsRan { mut run, outcomes } => {
+                self.commands.remove(&run.message_id);
+                if let Some(log) = self.terminal.get_mut(&run.chat_id) {
+                    for (cmd, r) in &outcomes {
+                        if let Some(entry) = log.iter_mut().rev().find(|e| e.running && &e.cmd == cmd) {
+                            entry.running = false;
+                            entry.code = r.code;
+                            entry.output = r.output.clone();
+                        }
+                    }
+                }
+                // Stopped while the commands ran: the reply is gone.
+                let alive = self
+                    .chats
+                    .iter()
+                    .find(|c| c.id == run.chat_id)
+                    .and_then(|c| c.messages.iter().find(|m| m.id == run.message_id))
+                    .is_some_and(|m| m.pending);
+                if !alive {
+                    return Task::none();
+                }
+                for (cmd, r) in &outcomes {
+                    run.labels.push(format!("Ran `{cmd}`"));
+                    run.results.push(project::run_report(cmd, r));
+                }
+                let PendingRun { chat_id, message_id, key, raw, labels, results, .. } = run;
+                self.carry_on(&chat_id, &message_id, &key, raw, labels, results)
+            }
+            Message::Build => {
+                let Some(id) = self.current.clone() else { return Task::none() };
+                if self.is_busy(&id) {
+                    return Task::none();
+                }
+                if let Some(c) = self.chat_mut(&id) {
+                    c.project.question = None;
+                }
+                Task::batch([operation::snap_to_end(MESSAGES_SCROLL), self.begin_step(&id, Step::Building)])
             }
             Message::CheckUpdates { manual } => {
                 if matches!(self.updater, Updater::Downloading(_)) {
@@ -1567,13 +2295,37 @@ impl App {
                 Task::none()
             }
             Message::OpenFile(rel) => {
+                self.panel_tab = PanelTab::Files;
+                self.diff_view = None;
                 if let Some(folder) = &self.files_for {
                     self.preview = Some((rel.clone(), project::preview(folder, &rel)));
                 }
                 Task::none()
             }
+            Message::OpenDiff { message_id, path } => {
+                let Some(chat) = self.current_chat() else { return Task::none() };
+                let Some(folder) = chat.project.folder.clone() else { return Task::none() };
+                let change = chat
+                    .messages
+                    .iter()
+                    .find(|m| m.id == message_id)
+                    .and_then(|m| m.changes.iter().find(|c| c.path == path))
+                    .cloned();
+                match change {
+                    Some(c) => {
+                        let rows = project::change_diff(&folder, &c).map(|(rows, _)| rows);
+                        self.diff_view = Some((path, rows));
+                        self.preview = None;
+                    }
+                    // Older replies have no recorded versions: show the file.
+                    None => return self.update(Message::OpenFile(path)),
+                }
+                self.panel_tab = PanelTab::Files;
+                Task::none()
+            }
             Message::CloseFile => {
                 self.preview = None;
+                self.diff_view = None;
                 Task::none()
             }
             Message::SetMode(mode) => {
@@ -1599,6 +2351,9 @@ impl App {
                     let Some((_, message)) = self.find_message(&message_id) else { return Task::none() };
                     message.content.push_str(&delta);
                     let raw = message.content.clone();
+                    if matches!(conductor::display_text(&raw), conductor::Shown::Text(_)) {
+                        self.set_activity(&message_id, Activity::Writing);
+                    }
                     if is_current {
                         self.update_rendered(&message_id, &raw);
                     }
@@ -2063,3 +2818,20 @@ mod live {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn activity_labels() {
+        let now = std::time::Instant::now();
+        assert_eq!(Activity::Thinking.label(now), "Thinking");
+        let earlier = now - std::time::Duration::from_secs(12);
+        assert_eq!(Activity::Running("node --test".into()).label(earlier), "Running node --test · 12s");
+        let long_ago = now - std::time::Duration::from_secs(135);
+        assert_eq!(Activity::WaitingForOk.label(long_ago), "Waiting for your OK · 2m 15s");
+        assert_eq!(Step::CodeReviewing.label(), "Reviewing the code");
+    }
+}
+

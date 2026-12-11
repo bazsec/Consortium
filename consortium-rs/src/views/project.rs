@@ -30,6 +30,7 @@ pub fn view<'a>(app: &'a App, chat: &'a Chat, p: Pal) -> Element<'a, Message> {
             let tabs = row([
                 (PanelTab::Files, "Files", app.files.len()),
                 (PanelTab::Decisions, "Decisions", chat.project.decisions.len()),
+                (PanelTab::Terminal, "Terminal", app.terminal.get(&chat.id).map_or(0, Vec::len)),
             ]
             .map(|(tab, label, n)| {
                 let on = app.panel_tab == tab;
@@ -48,14 +49,19 @@ pub fn view<'a>(app: &'a App, chat: &'a Chat, p: Pal) -> Element<'a, Message> {
             .spacing(2);
 
             let content = match (app.panel_tab, &app.preview) {
+                (PanelTab::Files, _) if app.diff_view.is_some() => {
+                    let (rel, rows) = app.diff_view.as_ref().expect("checked");
+                    diff_view(rel, rows.as_deref(), p)
+                }
                 (PanelTab::Files, Some((rel, contents))) => preview(rel, contents, p),
                 (PanelTab::Files, None) => files(app, p),
                 (PanelTab::Decisions, _) => decisions(chat, p),
+                (PanelTab::Terminal, _) => terminal(app, chat, p),
             };
 
             let mut bar = row![container(tabs).padding(3).style(style::panel(p, 12.0)), space::horizontal()]
                 .align_y(Alignment::Center);
-            if app.panel_tab == PanelTab::Files && app.preview.is_none() {
+            if app.panel_tab == PanelTab::Files && app.preview.is_none() && app.diff_view.is_none() {
                 bar = bar.push(
                     button(style::icon(Icon::Refresh, 13.0, p.muted))
                         .padding(6)
@@ -166,6 +172,141 @@ fn preview<'a>(rel: &'a str, contents: &'a str, p: Pal) -> Element<'a, Message> 
     ]
     .spacing(8)
     .into()
+}
+
+fn diff_view<'a>(rel: &'a str, rows: Option<&'a [crate::diff::Row]>, p: Pal) -> Element<'a, Message> {
+    use crate::diff::Row;
+    let green = verdict_color(Verdict::Adopted, p);
+    let head = row![
+        button(style::icon(Icon::Back, 13.0, p.muted)).padding(5).style(style::ghost(p)).on_press(Message::CloseFile),
+        text(truncate(rel, 26)).size(12.5).font(SEMIBOLD).color(p.text).width(Length::Fill),
+        button(text("Open file").size(11.5))
+            .padding([3, 8])
+            .style(style::ghost(p))
+            .on_press(Message::OpenFile(rel.to_string())),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center);
+    let Some(rows) = rows else {
+        return column![head, text("This file is too large to show a diff.").size(12.5).color(p.faint)]
+            .spacing(8)
+            .into();
+    };
+    if rows.iter().all(|r| matches!(r, Row::Same(_) | Row::Gap(_))) {
+        return column![head, text("No changes in this file.").size(12.5).color(p.faint)].spacing(8).into();
+    }
+    let line = |sign: &'a str, body: &'a str, fg: Color, bg: Option<Color>| -> Element<'a, Message> {
+        container(
+            row![
+                text(sign).size(11).font(Font::MONOSPACE).color(fg).width(12),
+                text(body).size(11).font(Font::MONOSPACE).color(fg).wrapping(text::Wrapping::None),
+            ]
+            .spacing(4),
+        )
+        .padding([1, 6])
+        .width(Length::Fill)
+        .style(move |_| container::Style { background: bg.map(Into::into), ..Default::default() })
+        .into()
+    };
+    let body = column(rows.iter().map(|r| match r {
+        Row::Same(t) => line(" ", t, p.muted, None),
+        Row::Added(t) => line("+", t, green, Some(Color { a: 0.12, ..green })),
+        Row::Removed(t) => line("−", t, p.danger, Some(Color { a: 0.12, ..p.danger })),
+        Row::Gap(n) => container(text(format!("⋯ {n} unchanged line{}", if *n == 1 { "" } else { "s" })).size(11).color(p.faint))
+            .padding([4, 8])
+            .into(),
+    }));
+    column![
+        head,
+        container(
+            scrollable(container(body).padding([6, 0]))
+                .direction(scrollable::Direction::Both {
+                    vertical: scrollable::Scrollbar::default(),
+                    horizontal: scrollable::Scrollbar::default(),
+                })
+                .height(Length::Fill)
+                .style(style::scroller(p)),
+        )
+        .style(style::panel(p, 10.0)),
+    ]
+    .spacing(8)
+    .into()
+}
+
+fn terminal<'a>(app: &'a App, chat: &'a Chat, p: Pal) -> Element<'a, Message> {
+    let log = app.terminal.get(&chat.id).map(Vec::as_slice).unwrap_or(&[]);
+    let ok = verdict_color(Verdict::Adopted, p);
+
+    // Rules the human saved with "Always allow", removable.
+    let mut rules = column![
+        text("Always allowed here").size(11).font(SEMIBOLD).color(p.faint),
+    ]
+    .spacing(6);
+    if chat.project.allowed.is_empty() {
+        rules = rules.push(
+            text("Only read-only commands (ls, cat, grep, git diff, syntax checks). Anything else asks first.")
+                .size(12)
+                .color(p.faint),
+        );
+    } else {
+        rules = rules.push(
+            row(chat.project.allowed.iter().map(|r| {
+                container(
+                    row![
+                        text(r).size(12).font(Font::MONOSPACE).color(p.text),
+                        button(style::icon(Icon::X, 10.0, p.muted))
+                            .padding(2)
+                            .style(style::ghost(p))
+                            .on_press(Message::RemoveRule(r.clone())),
+                    ]
+                    .spacing(4)
+                    .align_y(Alignment::Center),
+                )
+                .padding([3, 4])
+                .style(style::panel(p, 8.0))
+                .into()
+            }))
+            .spacing(6)
+            .wrap(),
+        );
+    }
+
+    let body: Element<'a, Message> = if log.is_empty() {
+        container(
+            text("Commands the models run show up here, with their output.").size(12.5).color(p.faint),
+        )
+        .padding([8, 4])
+        .into()
+    } else {
+        let entries = column(log.iter().map(|e| {
+            let (status, tint) = match (e.running, e.code) {
+                (true, _) => ("running…".to_string(), p.accent),
+                (false, Some(0)) => ("ok".to_string(), ok),
+                (false, Some(c)) => (format!("exit {c}"), p.danger),
+                (false, None) => ("stopped".to_string(), p.danger),
+            };
+            let tail: Vec<&str> = e.output.lines().rev().take(80).collect();
+            let tail: String = tail.into_iter().rev().collect::<Vec<_>>().join("\n");
+            let mut col = column![
+                row![
+                    text(format!("$ {}", e.cmd)).size(12).font(Font::MONOSPACE).color(p.text).width(Length::Fill),
+                    container(text(status).size(10.5).font(SEMIBOLD))
+                        .padding([1, 7])
+                        .style(style::badge(Color { a: 0.16, ..tint }, tint)),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            ]
+            .spacing(6);
+            if !tail.trim().is_empty() {
+                col = col.push(text(tail).size(11).font(Font::MONOSPACE).color(p.muted));
+            }
+            container(col).padding(10).width(Length::Fill).style(style::panel(p, 10.0)).into()
+        }))
+        .spacing(8);
+        scrollable(entries).anchor_bottom().height(Length::Fill).style(style::scroller(p)).into()
+    };
+    column![rules, body].spacing(12).into()
 }
 
 fn decisions<'a>(chat: &'a Chat, p: Pal) -> Element<'a, Message> {
