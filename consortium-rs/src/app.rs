@@ -295,6 +295,8 @@ pub struct App {
     lookups: HashMap<String, Lookups>, // message id -> lookups so far
     /// Notes the human sent while the team was working, not yet seen by a model.
     pub notes: HashMap<String, Vec<String>>,
+    /// What each reply's PLAY scripts found (message id → script and report), for its reviewers.
+    play_reports: HashMap<String, Vec<String>>,
     /// Replies whose PLAY scripts are running (message id → chat id).
     playing: HashMap<String, String>,
     /// Screenshots being taken before a code review (chat id).
@@ -495,6 +497,7 @@ impl App {
             shooting: std::collections::HashSet::new(),
             notes: HashMap::new(),
             playing: HashMap::new(),
+            play_reports: HashMap::new(),
             permission: HashMap::new(),
             commands: HashMap::new(),
             terminal: HashMap::new(),
@@ -1339,6 +1342,17 @@ impl App {
                 code.push_str(&recent.join("\n\n"));
             }
         }
+        // And what the latest build's own browser checks found.
+        if matches!(cue, Cue::ReviewCode | Cue::Rescue)
+            && let Some(build) = chat.messages.iter().rev().find(|m| matches!(m.stage, Some(Stage::Build | Stage::Fix)) && !m.error)
+            && let Some(reports) = self.play_reports.get(&build.id)
+        {
+            let who = match &build.author {
+                Author::Model { name, .. } => name.clone(),
+                Author::User => "The driver".into(),
+            };
+            code.push_str(&conductor::play_evidence(&who, reports));
+        }
         let mut request =
             conductor::build_request(chat, me, &user_name, &self.settings.user_bio, cue, &files, &code);
         if let Some(shot) = shot
@@ -1782,7 +1796,8 @@ impl App {
                 async move {
                     let mut outs = Vec::new();
                     for script in plays {
-                        outs.push(project::play(folder.clone(), script).await);
+                        let (label, report) = project::play(folder.clone(), script.clone()).await;
+                        outs.push((label, format!("Script:\n```js\n{}\n```\n{report}", script.trim())));
                     }
                     for (q, driver, provider, model, api_key, req) in questions {
                         let answer = api::complete(provider, api_key, model, req).await;
@@ -2791,6 +2806,9 @@ impl App {
                     return Task::none(); // stopped meanwhile
                 }
                 for (label, result) in outcomes {
+                    if result.starts_with("Script:") {
+                        self.play_reports.entry(run.message_id.clone()).or_default().push(result.clone());
+                    }
                     run.labels.push(label);
                     run.results.push(result);
                 }

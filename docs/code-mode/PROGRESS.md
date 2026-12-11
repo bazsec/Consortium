@@ -5,6 +5,12 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — #47 reviewers see the driver's browser checks
+- Each reply's PLAY scripts and reports are kept; the code review of a build gets that build's latest two (script plus log) next to the command results, framed as the driver's own check: build on it, or challenge it.
+- Live: given a misleading driver check (it set localStorage by hand under the wrong key and logged "Persistence works"), Grok spotted it at once: "used the wrong storage key and logged a hardcoded success line". It then only announced twice and, when pressed, approved; the code itself was right.
+- Tested: unit test for the evidence text; 36 pass; app launches.
+- Next: #19, show streamed file blocks compactly.
+
 ### 2026-12-11 — #46 fresh browser per run
 - Each PLAY and screenshot gets its own empty browser profile under `.consortium/browsers/`, deleted after the run; the old shared profile is removed. Checked: a script that saves to localStorage, run twice, finds nothing saved both times, and no profiles are left behind.
 - Next: #47, reviewers see the driver's PLAY results.

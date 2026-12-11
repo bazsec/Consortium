@@ -820,6 +820,19 @@ pub const VERDICT_NOW: &str = "(App: no more looking. Decide now with what you h
 of: [APPROVE]; or numbered problems, each naming the file and the change; or [BLOCK] then the numbered reasons; or \
 one line `ASK: <question>` for the driver. Nothing else.)";
 
+/// The driver's own browser checks, as reviewers see them.
+pub fn play_evidence(who: &str, reports: &[String]) -> String {
+    if reports.is_empty() {
+        return String::new();
+    }
+    let shown: Vec<&String> = reports.iter().rev().take(2).collect::<Vec<_>>().into_iter().rev().collect();
+    format!(
+        "\n\n{who} tried the page in a hidden browser (PLAY). This is {who}'s own check: build on it, but if it \
+         didn't test what matters, or the log doesn't show what {who} claims, say so or PLAY it yourself.\n\n{}",
+        shown.iter().map(|r| r.chars().take(3000).collect::<String>()).collect::<Vec<_>>().join("\n\n")
+    )
+}
+
 /// The reminder for a reply that said it would look but asked for nothing.
 pub const LOOK_NUDGE: &str = "(App: you said you'd look, but your reply asked for nothing, so nothing was looked up. Your reply must contain the request itself, for example a line `READ: ui.js`, or for a web page:\n\nPLAY:\n```js\nclick('#start'); await wait(500); log(text('#status'));\n```\n\nWrite the lines now, or give your answer.)";
 
@@ -1037,6 +1050,13 @@ mod tests {
         assert_eq!(ask_note(&chat, &part("A"), Cue::Build), "");
         let req = answer_request(&chat, &part("Driver"), "A", "Why samples?", "Brett", "", &[], "");
         assert!(req.turns.last().unwrap().text.contains("A is reviewing your work and asks you: \"Why samples?\""));
+    }
+
+    #[test]
+    fn driver_play_evidence() {
+        assert_eq!(play_evidence("ChatGPT", &[]), "");
+        let e = play_evidence("ChatGPT", &["Script:\n```js\nclick('#a')\n```\nPLAY index.html ->\nLog:\nok".into()]);
+        assert!(e.contains("ChatGPT tried the page") && e.contains("click('#a')") && e.contains("Log:\nok"), "{e}");
     }
 
     #[test]
@@ -1973,7 +1993,11 @@ mod live_build {
         };
         chat.messages.push(msg(Author::User, None, &std::env::var("MSG").unwrap_or_else(|_| "Small tidy-up in ui.js: keep the mismatch handling as it is, just make the code a little cleaner.".into())));
         chat.messages.push(msg(as_model(&driver), Some(Stage::Build), "Tidied ui.js; behaviour is unchanged. node --test passes."));
-        let base = build_request(&chat, &reviewer, "Brett", "", Cue::ReviewCode, &crate::project::list_files(&root), &crate::project::snapshot(&root));
+        let mut code = crate::project::snapshot(&root);
+        if let Ok(e) = std::env::var("EVIDENCE") {
+            code.push_str(&play_evidence(&driver.name, &[std::fs::read_to_string(e).unwrap()]));
+        }
+        let base = build_request(&chat, &reviewer, "Brett", "", Cue::ReviewCode, &crate::project::list_files(&root), &code);
         let mut extra: Vec<Turn> = Vec::new();
         for round in 0..4 {
             let mut req = base.clone();
