@@ -20,7 +20,7 @@ Status: todo / doing / done. Each item has a one-line test for "done".
 
 | # | Item | Status | Done when |
 |---|------|--------|-----------|
-| 18 | A model that says it will look something up but doesn't (seen with Grok) gets nudged to actually ask | todo | A reply that ends with "I'll look at…" and no lookup gets one automatic retry |
+| 18 | A model that says it will look something up but doesn't (seen with Grok) gets nudged to actually ask | done | A reply that ends with "I'll look at…" and no lookup gets one automatic retry |
 | 19 | Show streamed file blocks as a compact "Writing index.html…" instead of raw code | todo | While a build streams, the chat shows file names and line counts, not pages of code |
 | 7 | Readable diff view for every change | done | Each saved file shows +/− lines in the chat |
 | 8 | Reviewers check the diff and test results, and can block | done | A reviewer's "block" stops the step and the reason is shown |
@@ -85,6 +85,6 @@ Status: todo / doing / done. Each item has a one-line test for "done".
 | 39 | Reviewers overlap: each looks for the same things | done | Optional reviewer roles (correctness, UX, tests, security), so each reviewer covers a different angle |
 | 40 | You can't steer while a step runs (Claude Code takes a message mid-task) | done | A message sent while the driver works is queued and shown to it at its next round |
 | 41 | Nobody checks the result against the plan's promises | done | The code review lists each PLAN.md checklist item as done / missing, and missing ones go to the fix |
-| 42 | The visual check is a still picture; nobody clicks through the page | todo | A reviewer can write a short click-through script (`PLAY:`) that runs in headless Chrome, and sees its log and an after-screenshot |
+| 42 | The visual check is a still picture; nobody clicks through the page | done | A reviewer can write a short click-through script (`PLAY:`) that runs in headless Chrome, and sees its log and an after-screenshot |
 | 43 | A reviewer's question to the driver has nowhere to go mid-review | todo | Reviewers can ask the driver one question (`ASK:`), answered before they decide |
 | 44 | Every new project starts from nothing about Brett's taste | todo | A per-user STYLE.md (in Consortium settings) that every driver reads: preferred stacks, look, test habits |

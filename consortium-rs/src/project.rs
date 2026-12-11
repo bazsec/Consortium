@@ -568,27 +568,52 @@ pub enum Lookup {
     List(String),
     /// A shell command; runs only once the human allows it.
     Run(String),
+    /// A script that clicks through the project's web page in a hidden browser.
+    Play(String),
 }
 
 const MAX_LOOKUPS: usize = 6;
 
 /// READ: / SEARCH: / LIST: lines outside code blocks.
+fn is_play_line(t: &str) -> bool {
+    let t = t.trim_start_matches(['-', '*', '>', ' ', '`']).trim_end_matches(['`', '*', ' ']).replacen(":**", ":", 1);
+    t == "PLAY:"
+}
+
 /// A reply's text without its lookup lines (READ:, SEARCH:, LIST:, RUN:
-/// outside code fences), for showing what it said before looking.
+/// outside code fences, and PLAY: with its script), for showing what it said
+/// before looking.
 pub fn strip_lookups(text: &str) -> String {
     let mut kept = Vec::new();
     let mut fence = 0usize;
+    let (mut want_play, mut in_play) = (false, false);
     for line in text.lines() {
         let t = line.trim();
         if t.starts_with("```") {
             let n = t.chars().take_while(|c| *c == '`').count();
             if fence == 0 {
                 fence = n;
+                in_play = std::mem::take(&mut want_play);
             } else if n >= fence && t.chars().all(|c| c == '`') {
                 fence = 0;
+                if std::mem::take(&mut in_play) {
+                    continue;
+                }
             }
-            kept.push(line);
+            if !in_play {
+                kept.push(line);
+            }
             continue;
+        }
+        if in_play {
+            continue;
+        }
+        if fence == 0 && is_play_line(t) {
+            want_play = true;
+            continue;
+        }
+        if !t.is_empty() {
+            want_play = false;
         }
         if fence == 0 && !parse_lookups(line).is_empty() {
             continue;
@@ -601,18 +626,42 @@ pub fn strip_lookups(text: &str) -> String {
 pub fn parse_lookups(raw: &str) -> Vec<Lookup> {
     let mut out = Vec::new();
     let mut fence = 0usize;
+    // After a PLAY: line, the next code block is the script.
+    let mut play: Option<Vec<&str>> = None;
+    let mut want_play = false;
     for line in raw.lines() {
         let t = line.trim();
         if t.starts_with("```") {
             let n = t.chars().take_while(|c| *c == '`').count();
             if fence == 0 {
                 fence = n;
+                if want_play {
+                    want_play = false;
+                    play = Some(Vec::new());
+                }
             } else if n >= fence && t.chars().all(|c| c == '`') {
                 fence = 0;
+                if let Some(lines) = play.take() {
+                    let script = lines.join("\n").trim().to_string();
+                    let lookup = Lookup::Play(script);
+                    if !matches!(&lookup, Lookup::Play(s) if s.is_empty()) && !out.contains(&lookup) && out.len() < MAX_LOOKUPS {
+                        out.push(lookup);
+                    }
+                }
             }
             continue;
         }
         if fence > 0 {
+            if let Some(lines) = play.as_mut() {
+                lines.push(line);
+            }
+            continue;
+        }
+        if !t.is_empty() && want_play {
+            want_play = false; // a PLAY: line not followed by its block
+        }
+        if is_play_line(t) {
+            want_play = true;
             continue;
         }
         let t = t.trim_start_matches(['-', '*', '>', ' ', '`']).trim_end_matches(['`', '*']);
@@ -714,6 +763,7 @@ pub fn run_lookup(root: &Path, lookup: &Lookup) -> (String, String) {
             (label, format!("LIST {}:\n{body}", if dir.is_empty() { "." } else { &dir }))
         }
         Lookup::Run(cmd) => (format!("Ran `{cmd}`"), String::new()),
+        Lookup::Play(_) => ("played the page".into(), String::new()),
     }
 }
 
@@ -849,7 +899,7 @@ pub fn screenshot_args(page: &Path, out: &Path, profile: &Path) -> Vec<String> {
         "--window-size=1200,900".into(),
         format!("--user-data-dir={}", profile.display()),
         format!("--screenshot={}", out.display()),
-        format!("file://{}", page.display()),
+        file_url(page),
     ]
 }
 
@@ -875,6 +925,151 @@ pub async fn screenshot(root: std::path::PathBuf) -> Option<std::path::PathBuf> 
         .status();
     let _ = tokio::time::timeout(std::time::Duration::from_secs(30), run).await;
     out.is_file().then_some(out)
+}
+
+/// Helpers a PLAY script can use, and the code that reports back.
+const PLAY_HARNESS: &str = r#"
+const __out = { log: [], errors: [] };
+window.addEventListener('error', e => __out.errors.push(String(e.message || e)));
+window.addEventListener('unhandledrejection', e => __out.errors.push('Unhandled: ' + String(e.reason)));
+const __ce = console.error.bind(console);
+console.error = (...a) => { __out.errors.push(a.map(String).join(' ')); __ce(...a); };
+const log = (...a) => __out.log.push(a.map(x => typeof x === 'string' ? x : JSON.stringify(x)).join(' '));
+const $ = s => typeof s === 'string' ? document.querySelector(s) : s;
+const $$ = s => Array.from(document.querySelectorAll(s));
+const __need = s => { const e = $(s); if (!e) throw new Error('No element matches ' + s); return e; };
+const click = s => __need(s).click();
+const type = (s, t) => { const e = __need(s); e.focus(); e.value = t;
+  e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); };
+const key = (k, s) => { const e = s ? __need(s) : (document.activeElement || document.body);
+  for (const t of ['keydown', 'keyup']) e.dispatchEvent(new KeyboardEvent(t, { key: k, bubbles: true })); };
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const text = s => { const e = $(s); return e ? e.textContent.trim() : null; };
+let __done = false;
+const __finish = () => { if (__done) return; __done = true;
+  const p = document.createElement('pre'); p.id = '__consortium_play';
+  p.textContent = encodeURIComponent(JSON.stringify({ ...__out, page: (document.body.innerText || '').slice(0, 1500) }));
+  document.documentElement.append(p); };
+window.addEventListener('load', () => {
+  setTimeout(__finish, 15000);
+  (async () => { __USER__
+  })().catch(e => __out.errors.push('Script failed: ' + (e && e.message || e))).finally(() => setTimeout(__finish, 50));
+});
+"#;
+
+/// The throwaway page a PLAY script runs in: the project's page with a <base>
+/// pointing back at its folder and the script added at the end.
+pub fn play_page(page_html: &str, page_dir: &Path, script: &str) -> String {
+    let base = format!("<base href=\"{}/\">", file_url(page_dir));
+    // Models often forget to await wait(); a pause that doesn't pause gives wrong evidence.
+    let script = script.replace("await wait(", "wait(").replace("wait(", "await wait(");
+    let harness = PLAY_HARNESS.replace("__USER__", &script.replace("</", "<\\/"));
+    let tail = format!("<script>{harness}</script>");
+    let lower = page_html.to_lowercase();
+    let mut html = match lower.find("<head>") {
+        Some(i) => format!("{}{base}{}", &page_html[..i + 6], &page_html[i + 6..]),
+        None => format!("{base}{page_html}"),
+    };
+    match html.to_lowercase().rfind("</body>") {
+        Some(i) => html.insert_str(i, &tail),
+        None => html.push_str(&tail),
+    }
+    html
+}
+
+/// A file:// URL for a local path, with the characters URLs can't hold escaped.
+pub fn file_url(path: &Path) -> String {
+    let mut out = String::from("file://");
+    for c in path.display().to_string().chars() {
+        match c {
+            ' ' => out.push_str("%20"),
+            '#' => out.push_str("%23"),
+            '?' => out.push_str("%3F"),
+            '%' => out.push_str("%25"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// What a PLAY run reported, read from the page Chrome dumped.
+pub fn play_report(dom: &str) -> Option<String> {
+    let start = dom.find("<pre id=\"__consortium_play\">")? + "<pre id=\"__consortium_play\">".len();
+    let end = start + dom[start..].find("</pre>")?;
+    let v: serde_json::Value = serde_json::from_str(&percent_decode(&dom[start..end])).ok()?;
+    let list = |k: &str| v[k].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join("\n")).unwrap_or_default();
+    let (log, errors) = (list("log"), list("errors"));
+    Some(format!(
+        "Log:\n{}\n\nPage errors:\n{}\n\nPage text afterwards:\n{}",
+        if log.is_empty() { "(nothing logged)" } else { &log },
+        if errors.is_empty() { "none" } else { &errors },
+        v["page"].as_str().unwrap_or("").trim()
+    ))
+}
+
+/// Runs a PLAY script against the project's web page in a hidden browser.
+/// Returns a label for the chat and the result for the model.
+pub async fn play(root: std::path::PathBuf, script: String) -> (String, String) {
+    let label = "played the page".to_string();
+    let fail = |why: &str| (label.clone(), format!("PLAY -> couldn't run: {why}"));
+    let Some(RunTarget::Open(rel)) = detect_run(&root) else { return fail("this project isn't a web page") };
+    let Some(browser) = headless_browser() else { return fail("no Chrome, Chromium, Brave or Edge installed") };
+    let Ok(root_real) = root.canonicalize() else { return fail("no project folder") };
+    let Ok(page) = root_real.join(&rel).canonicalize() else { return fail("the page is missing") };
+    if !page.starts_with(&root_real) {
+        return fail("the page is outside the project");
+    }
+    let Ok(html) = std::fs::read_to_string(&page) else { return fail("couldn't read the page") };
+    let dir = root_real.join(".consortium/play");
+    if std::fs::create_dir_all(&dir).is_err() {
+        return fail("couldn't make .consortium/play");
+    }
+    let harness = dir.join(format!("{}.html", backup_stamp("play")));
+    let page_dir = page.parent().unwrap_or(&root_real).to_path_buf();
+    if std::fs::write(&harness, play_page(&html, &page_dir, &script)).is_err() {
+        return fail("couldn't write the test page");
+    }
+    let run = tokio::process::Command::new(browser)
+        .args([
+            "--headless=new".to_string(),
+            "--disable-gpu".into(),
+            "--no-first-run".into(),
+            "--no-default-browser-check".into(),
+            "--allow-file-access-from-files".into(),
+            "--virtual-time-budget=20000".into(),
+            format!("--user-data-dir={}", root_real.join(".consortium/browser").display()),
+            "--dump-dom".into(),
+            file_url(&harness),
+        ])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    let out = tokio::time::timeout(std::time::Duration::from_secs(45), run).await;
+    let _ = std::fs::remove_file(&harness);
+    let Ok(Ok(out)) = out else { return fail("the browser didn't finish in 45 s") };
+    match play_report(&String::from_utf8_lossy(&out.stdout)) {
+        Some(report) => (label, format!("PLAY {rel} ->\n{report}")),
+        None => fail("the page never finished loading (a script error before load?)"),
+    }
 }
 
 /// How long a command may run before it's stopped.
@@ -1148,6 +1343,43 @@ mod tests {
         println!("shot: {} ({} bytes)", shot.display(), std::fs::metadata(&shot).unwrap().len());
     }
 
+    /// cargo test live_play -- --ignored --nocapture   (OUT=a web project, SCRIPT=js)
+    #[tokio::test]
+    #[ignore]
+    async fn live_play() {
+        let root = std::path::PathBuf::from(std::env::var("OUT").expect("OUT"));
+        let (label, result) = play(root.clone(), std::env::var("SCRIPT").expect("SCRIPT")).await;
+        println!("{label}\n{result}");
+        assert!(std::fs::read_dir(root.join(".consortium/play")).unwrap().next().is_none(), "test page left behind");
+    }
+
+    #[test]
+    fn parses_play() {
+        let reply = "Let me try it.\n\nPLAY:\n```js\nclick('#start');\nlog(text('#score'));\n```\nREAD: app.js";
+        assert_eq!(
+            parse_lookups(reply),
+            vec![Lookup::Play("click('#start');\nlog(text('#score'));".into()), Lookup::Read("app.js".into())]
+        );
+        assert_eq!(strip_lookups(reply), "Let me try it.");
+        // A code block that isn't after PLAY: is just code.
+        assert!(parse_lookups("```js\nclick('#a')\n```").is_empty());
+    }
+
+    #[test]
+    fn play_pages() {
+        let html = play_page("<html><head><title>x</title></head><body><p>hi</p></body></html>", Path::new("/p q"), "log('a</b>')");
+        assert!(html.contains("<head><base href=\"file:///p%20q/\"><title>"), "{html}");
+        assert!(html.contains("log('a<\\/b>')") && html.trim_end().ends_with("</body></html>"));
+        let html = play_page("<body></body>", Path::new("/p"), "wait(5); await wait(6);");
+        assert!(html.contains("await wait(5); await wait(6);"), "{html}");
+        let report = format!(
+            "<html><pre id=\"__consortium_play\">{}</pre></html>",
+            "%7B%22log%22%3A%5B%22moves%201%22%5D%2C%22errors%22%3A%5B%5D%2C%22page%22%3A%22Moves%3A%201%20%E2%9C%93%22%7D"
+        );
+        let r = play_report(&report).unwrap();
+        assert!(r.contains("moves 1") && r.contains("Page errors:\nnone") && r.contains("Moves: 1 ✓"), "{r}");
+    }
+
     #[test]
     fn screenshot_command() {
         let args = screenshot_args(Path::new("/p/index.html"), Path::new("/p/.consortium/shots/a.png"), Path::new("/p/.consortium/browser"));
@@ -1155,6 +1387,7 @@ mod tests {
         assert!(args.contains(&"--screenshot=/p/.consortium/shots/a.png".to_string()));
         assert!(args.contains(&"--user-data-dir=/p/.consortium/browser".to_string()));
         assert_eq!(args.last().unwrap(), "file:///p/index.html");
+        assert_eq!(file_url(Path::new("/a/Consortium Workspace/x#1.html")), "file:///a/Consortium%20Workspace/x%231.html");
     }
 
     #[test]

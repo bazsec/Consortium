@@ -5,6 +5,16 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — #42 click through the page (and #18)
+- On web projects any model can write `PLAY:` plus a ```js block. The app runs it in headless Chrome on a throwaway copy of the page (in `.consortium/play/`, deleted after; a `<base>` points at the project, so nothing is copied or written back), with helpers click / type / key / wait / text / $ / $$ / log and fast timers. It returns the log, page errors and the page's text afterwards. No OK needed: it only reads the project. Runs before any RUN commands of the same reply; Stop cancels it.
+- `wait()` is awaited automatically: Grok's first script forgot, so its "after the timeout" check ran before the timeout fired.
+- file:// URLs are now escaped (spaces in "Consortium Workspace" would have broken screenshots too).
+- #18: a short reply that only says "I'll check…" and asks for nothing gets one reminder with an example of the exact form.
+- Live, on the game with a planted bug (mismatched cards never flip back): asked to try it in the browser, ChatGPT and Grok each wrote a script, saw the cards stay up and the next click ignored, and blocked with that evidence. Without the request, ChatGPT found it by reading and Grok only announced it would check (now nudged).
+- Tested: unit tests for the page harness, report parsing, PLAY parsing and stripping, auto-await, file URLs, the announce check; 34 pass. App launches.
+- Not yet checked on screen.
+- Next: #43, reviewers can ask the driver a question.
+
 ### 2026-12-11 — #41 hold the build to the plan
 - After a planned (not quick) build, the code review starts with one line per plan promise: `✓ promise` or `✗ promise — what's missing`. Any ✗ counts as a problem: the reply is never taken as an approval, so the Fix step gets it.
 - An approval with a checklist shows as "signs off — all N plan promises kept", with Show list.

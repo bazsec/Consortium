@@ -55,3 +55,6 @@ A model reading HTML and CSS misses things a glance catches (invisible text, ove
 ## Mid-step notes are delivered, not interrupts (2026-12-11)
 Stopping a step to take a new message throws away work in progress. Instead, a note waits for the working model's next natural pause (a lookup round or the next turn), which is usually seconds away. It goes into the chat just before the reply that saw it, so the step's own checks (which look at the latest replies) aren't confused.
 
+## PLAY runs a script, not a browser session (2026-12-11)
+Codex and Claude Code drive a browser step by step, one tool call per click. A single script per lookup is cheaper and fits the text protocol every provider understands: the model writes what a tester would do, the app runs it in one go and reports back. A throwaway page with a `<base>` tag means the project is never touched, so it needs no permission prompt.
+

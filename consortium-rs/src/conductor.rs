@@ -161,6 +161,20 @@ fn code_system_prompt(chat: &Chat, me: &Participant, user_name: &str, user_bio: 
              lookups run, so you can change code and then RUN a test to check it.",
         );
     }
+    if let Some(folder) = &chat.project.folder
+        && let Some(crate::project::RunTarget::Open(page)) = crate::project::detect_run(folder)
+        && crate::project::headless_browser().is_some()
+    {
+        prompt.push_str(&format!(
+            "\n\nThis project is a web page ({page}), and you can try it like a person would. Put `PLAY:` on its \
+             own line followed by a ```js block; the app opens the page in a hidden browser, runs your script once \
+             the page has loaded, and replies with what you logged, any page errors, and the page's text \
+             afterwards. Helpers: click(selector or element), type(selector, text), key('ArrowUp', selector?), \
+             wait(ms), text(selector), $(selector), $$(selector), log(...). Timers run fast, so wait() is cheap. \
+             Use it to check behaviour that reading code can't settle: does the button work, does the score go \
+             up, does an error show. Nothing it does is saved."
+        ));
+    }
     if !chat.project.decisions.is_empty() {
         prompt.push_str("\n\nDecisions made so far (stick to them unless the human changes them):");
         for d in chat.project.decisions.iter().rev().take(30).rev() {
@@ -756,6 +770,24 @@ pub fn approval(text: &str) -> Option<String> {
     Some(rest.trim().to_string())
 }
 
+/// The reminder for a reply that said it would look but asked for nothing.
+pub const LOOK_NUDGE: &str = "(App: you said you'd look, but your reply asked for nothing, so nothing was looked up. Your reply must contain the request itself, for example a line `READ: ui.js`, or for a web page:\n\nPLAY:\n```js\nclick('#start'); await wait(500); log(text('#status'));\n```\n\nWrite the lines now, or give your answer.)";
+
+/// A short reply that only says it's about to look something up ("I'll check
+/// the plan first…") but asked for nothing and gave no answer.
+pub fn only_announces(text: &str) -> bool {
+    let t = text.trim();
+    if t.is_empty() || t.len() > 400 || t.contains(APPROVE) || t.contains(BLOCK) || t.contains("```") {
+        return false;
+    }
+    if t.lines().any(|l| l.trim_start().starts_with("1.")) {
+        return false;
+    }
+    let lower = t.to_lowercase();
+    ["i'll ", "i will ", "let me ", "first, i", "i'm going to ", "i need to "].iter().any(|w| lower.contains(w))
+        && ["check", "look", "read", "review", "inspect", "verify", "try", "run", "open", "test"].iter().any(|w| lower.contains(w))
+}
+
 /// A code review's check against the plan: `✓ promise` / `✗ promise — what's missing` lines.
 pub fn promises(text: &str) -> Vec<(bool, String)> {
     text.lines()
@@ -928,6 +960,15 @@ mod tests {
         let (rest, idea) = split_idea("✓ Deck\n✓ Tests\n\n[APPROVE]\nIDEA: Remember the best score.");
         assert!(idea.is_some());
         assert!(approval(&rest).is_some());
+    }
+
+    #[test]
+    fn announcing_without_asking() {
+        assert!(only_announces("I'll check the plan and how mismatch handling is supposed to work before judging the tidy-up."));
+        assert!(only_announces("Let me read ui.js first."));
+        assert!(!only_announces("[APPROVE]"));
+        assert!(!only_announces("1. ui.js: I'll leave the rest, but fix the timer."));
+        assert!(!only_announces("The plan looks right to me and covers the request."));
     }
 
     #[test]
@@ -1816,5 +1857,76 @@ mod live_build {
         }
         let t = final_text(&text);
         println!("===== REVIEW\n{t}\n===== promises {:?}\n===== approved {}", promises(&t), approval(&t).is_some());
+    }
+
+    /// cargo test live_play_review -- --ignored --nocapture   (OUT=a web project)
+    #[tokio::test]
+    #[ignore]
+    async fn live_play_review() {
+        let s = crate::data::Store::open().load_settings();
+        let part = |provider, id: &str, name: &str| Participant {
+            provider, effort: Effort::Low, model_id: id.into(), name: name.into(),
+            kind: ModelKind::Chat, vision: true, enabled: true, color: 0,
+        };
+        let driver = part(Provider::OpenAI, "gpt-6.2-astra", "ChatGPT");
+        let reviewer = if std::env::var("GPT_REVIEWS").is_ok() { part(Provider::OpenAI, "gpt-6.2-astra", "ChatGPT") } else { part(Provider::Xai, "grok-4.7", "Grok") };
+        let root = std::path::PathBuf::from(std::env::var("OUT").expect("OUT"));
+        let mut chat = Chat::new(vec![driver.clone(), reviewer.clone()]);
+        chat.project.quick = true;
+        chat.workspace = Workspace::Code;
+        chat.project.folder = Some(root.clone());
+        let as_model = |p: &Participant| Author::Model { provider: p.provider, model_id: p.model_id.clone(), name: p.name.clone(), color: 0 };
+        let msg = |author, stage, content: &str| ChatMessage {
+            id: crate::data::new_id(), author, content: content.into(), images: vec![], timestamp: 0, error: false, pending: false,
+            stage, files: vec![], looked: vec![], earlier: vec![], shot: None, changes: vec![], undone: false,
+        };
+        chat.messages.push(msg(Author::User, None, &std::env::var("MSG").unwrap_or_else(|_| "Small tidy-up in ui.js: keep the mismatch handling as it is, just make the code a little cleaner.".into())));
+        chat.messages.push(msg(as_model(&driver), Some(Stage::Build), "Tidied ui.js; behaviour is unchanged. node --test passes."));
+        let base = build_request(&chat, &reviewer, "Brett", "", Cue::ReviewCode, &crate::project::list_files(&root), &crate::project::snapshot(&root));
+        let mut extra: Vec<Turn> = Vec::new();
+        for round in 0..4 {
+            let mut req = base.clone();
+            req.turns.extend(extra.iter().cloned());
+            req.max_tokens = Some(8000);
+            use futures::StreamExt;
+            let mut text = String::new();
+            let mut stream = std::pin::pin!(crate::api::stream_chat(reviewer.provider, s.key(reviewer.provider).to_string(), reviewer.model_id.clone(), req));
+            while let Some(ev) = stream.next().await {
+                match ev {
+                    crate::api::StreamEvent::Delta(d) => text.push_str(&d),
+                    crate::api::StreamEvent::Done => break,
+                    crate::api::StreamEvent::Failed(e) => panic!("{e}"),
+                }
+            }
+            let t = final_text(&text);
+            let asked = crate::project::parse_lookups(&t);
+            println!("===== ROUND {round}: {} lookups", asked.len());
+            if asked.is_empty() && only_announces(&t) && round == 0 {
+                println!("--- NUDGED after: {t}");
+                extra.push(Turn { role: Role::Assistant, text: t, images: vec![] });
+                extra.push(Turn { role: Role::User, text: LOOK_NUDGE.into(), images: vec![] });
+                continue;
+            }
+            if asked.is_empty() { println!("===== REVIEW\n{t}"); break; }
+            let mut results = Vec::new();
+            for l in &asked {
+                match l {
+                    crate::project::Lookup::Play(script) => {
+                        println!("--- PLAY\n{script}");
+                        let (_, r) = crate::project::play(root.clone(), script.clone()).await;
+                        println!("--- RESULT\n{}", r.chars().take(700).collect::<String>());
+                        results.push(r);
+                    }
+                    crate::project::Lookup::Run(cmd) => {
+                        let r = crate::project::run_command(root.clone(), cmd.clone()).await;
+                        println!("--- RUN {cmd} -> {:?}", r.code);
+                        results.push(format!("RUN {cmd} -> exit {:?}\n{}", r.code, r.output));
+                    }
+                    other => { let (label, r) = crate::project::run_lookup(&root, other); println!("--- {label}"); results.push(r); }
+                }
+            }
+            extra.push(Turn { role: Role::Assistant, text: t, images: vec![] });
+            extra.push(Turn { role: Role::User, text: format!("(App: here's what you asked for. Carry on with your reply.)\n\n{}", results.join("\n\n")), images: vec![] });
+        }
     }
 }

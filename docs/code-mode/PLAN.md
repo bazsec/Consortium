@@ -1,18 +1,17 @@
-# Plan: #42 Reviewers click through the page
+# Plan: #43 Reviewers can ask the driver
 
 ## Goal
-A reviewer can check how a web page behaves, not just how it looks: click, type, wait, and see what changed.
+A reviewer who isn't sure why something was done can ask the driver instead of guessing or raising a false problem.
 
 ## Approach
-- New lookup for reviewers (and the driver) on web projects: a fenced block after `PLAY:` with plain JavaScript run in the page after it loads, with helpers `click(selector)`, `type(selector, text)`, `wait(ms)`, `text(selector)`, `log(...)`.
-- The app runs it in headless Chrome on a throwaway copy of the page (an extra script tag in a temp file under .consortium/), with a 20 s budget, and returns the log, any page errors, and an after-screenshot (attached for vision models).
-- Only the project's own files are loaded; nothing is written back.
+- In code and plan reviews, a reviewer may write `ASK <driver>: <one question>` as its whole reply (at most once per review).
+- The app gives the driver a short answer turn (no files), then the reviewer continues with the answer in hand.
+- Shown in the chat as a small question/answer exchange.
 
 ## Files
-- `consortium-rs/src/project.rs` — `play(root, script) -> PlayResult`.
-- `consortium-rs/src/conductor.rs` — parse `PLAY:` blocks; mention it in the review prompt for web projects.
-- `consortium-rs/src/app.rs` — run it as a lookup.
+- `consortium-rs/src/conductor.rs` — parse ASK; Answer cue.
+- `consortium-rs/src/app.rs` — route the question and resume the review.
 
 ## Tests
-- Unit: parse; the harness page is built inside .consortium and removed after.
-- Live: the reviewer plays the memory game and reports what happened.
+- Unit: parse.
+- Live: a reviewer asks about a deliberate odd choice and then approves.

@@ -293,6 +293,8 @@ pub struct App {
     lookups: HashMap<String, Lookups>, // message id -> lookups so far
     /// Notes the human sent while the team was working, not yet seen by a model.
     pub notes: HashMap<String, Vec<String>>,
+    /// Replies whose PLAY scripts are running (message id → chat id).
+    playing: HashMap<String, String>,
     /// Screenshots being taken before a code review (chat id).
     shooting: std::collections::HashSet<String>,
     /// The human's own run of each chat's project, while it runs.
@@ -405,6 +407,8 @@ pub enum Message {
     /// Forget an "always allow" rule.
     RemoveRule(String),
     CommandsRan { run: PendingRun, outcomes: Vec<(String, project::RunResult)> },
+    /// PLAY scripts finished in the hidden browser; commands may follow.
+    Played { run: PendingRun, outcomes: Vec<(String, String)> },
     CommandOutput { chat_id: String, index: usize, chunk: String },
     PanelTab(PanelTab),
     RefreshFiles,
@@ -488,6 +492,7 @@ impl App {
             runs: HashMap::new(),
             shooting: std::collections::HashSet::new(),
             notes: HashMap::new(),
+            playing: HashMap::new(),
             permission: HashMap::new(),
             commands: HashMap::new(),
             terminal: HashMap::new(),
@@ -548,6 +553,7 @@ impl App {
             || self.permission.get(chat_id).is_some_and(|q| !q.is_empty())
             || self.commands.values().any(|(c, _)| c == chat_id)
             || self.shooting.contains(chat_id)
+            || self.playing.values().any(|c| c == chat_id)
     }
 
     /// Keeps the file list in step with the current chat's project folder.
@@ -1654,6 +1660,13 @@ impl App {
                     .to_string();
                 return Some(self.carry_on(&chat_id, message_id, &key, raw, Vec::new(), vec![nudge]));
             }
+            // "I'll check X first" with nothing asked: one reminder to actually ask, or answer.
+            if !l.nudged && conductor::only_announces(&raw) {
+                self.lookups.get_mut(message_id)?.nudged = true;
+                self.running.remove(message_id);
+                let nudge = conductor::LOOK_NUDGE.to_string();
+                return Some(self.carry_on(&chat_id, message_id, &key, raw, Vec::new(), vec![nudge]));
+            }
             return None;
         }
         self.running.remove(message_id);
@@ -1690,9 +1703,11 @@ impl App {
         let mut labels = Vec::new();
         let mut results = saved_note;
         let mut commands = Vec::new();
+        let mut plays = Vec::new();
         for l in &asked {
             match l {
                 project::Lookup::Run(cmd) => commands.push(cmd.clone()),
+                project::Lookup::Play(script) => plays.push(script.clone()),
                 other => {
                     let (label, result) = project::run_lookup(&folder, other);
                     labels.push(label);
@@ -1700,7 +1715,7 @@ impl App {
                 }
             }
         }
-        if commands.is_empty() {
+        if commands.is_empty() && plays.is_empty() {
             return Some(self.carry_on(&chat_id, message_id, &key, raw, labels, results));
         }
         let run = PendingRun {
@@ -1714,12 +1729,37 @@ impl App {
             results,
             commands,
         };
-        if run.commands.iter().all(|c| project::is_allowed(&allowed, c)) {
-            Some(self.run_commands(run))
+        if !plays.is_empty() {
+            // The hidden browser only reads the project's files, so it needs no OK.
+            self.set_activity(message_id, Activity::Running("the page in a hidden browser".into()));
+            self.playing.insert(message_id.to_string(), chat_id);
+            let folder = run.folder.clone();
+            return Some(Task::perform(
+                async move {
+                    let mut outs = Vec::new();
+                    for script in plays {
+                        outs.push(project::play(folder.clone(), script).await);
+                    }
+                    outs
+                },
+                move |outcomes| Message::Played { run: run.clone(), outcomes },
+            ));
+        }
+        Some(self.dispatch_run(run, &allowed))
+    }
+
+    /// Runs a reply's commands, or waits for the human's OK first.
+    fn dispatch_run(&mut self, run: PendingRun, allowed: &[String]) -> Task<Message> {
+        let (chat_id, message_id) = (run.chat_id.clone(), run.message_id.clone());
+        if run.commands.is_empty() {
+            return self.carry_on(&chat_id, &message_id, &run.key, run.raw, run.labels, run.results);
+        }
+        if run.commands.iter().all(|c| project::is_allowed(allowed, c)) {
+            self.run_commands(run)
         } else {
-            self.set_activity(message_id, Activity::WaitingForOk);
+            self.set_activity(&message_id, Activity::WaitingForOk);
             self.permission.entry(chat_id).or_default().push_back(run);
-            Some(operation::snap_to_end(MESSAGES_SCROLL))
+            operation::snap_to_end(MESSAGES_SCROLL)
         }
     }
 
@@ -1947,6 +1987,7 @@ impl App {
         self.queue.retain(|t| t.chat_id != chat_id);
         self.reviews.remove(&chat_id);
         self.shooting.remove(&chat_id);
+        self.playing.retain(|_, c| c != &chat_id);
         // Notes no model saw yet go back to the message box.
         if let Some(notes) = self.notes.remove(&chat_id)
             && self.composer.text().trim().is_empty()
@@ -2689,6 +2730,17 @@ impl App {
                     }
                 }
                 Task::none()
+            }
+            Message::Played { mut run, outcomes } => {
+                if self.playing.remove(&run.message_id).is_none() {
+                    return Task::none(); // stopped meanwhile
+                }
+                for (label, result) in outcomes {
+                    run.labels.push(label);
+                    run.results.push(result);
+                }
+                let allowed = self.chats.iter().find(|c| c.id == run.chat_id).map(|c| c.project.allowed.clone()).unwrap_or_default();
+                self.dispatch_run(run, &allowed)
             }
             Message::CommandsRan { mut run, outcomes } => {
                 self.commands.remove(&run.message_id);
