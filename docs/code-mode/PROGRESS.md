@@ -5,6 +5,13 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — #43 reviewers can ask the driver
+- In plan and code reviews, a reviewer can answer with one line, `ASK: <question>`, instead of guessing or telling the driver to "verify" something. The app sends the driver a short side request (same context, no files or lookups, 1–3 sentences) and returns the answer to the reviewer, who then decides. One question per round; shown in the chat as "asked ChatGPT: … — answer".
+- Placement mattered: as a separate note, neither model used it (ChatGPT wrote "verify the 2,500 ms delay"). Written into the review instruction as a fourth way to answer, ChatGPT asked "What was the mismatch timeout before the tidy-up?"; the driver admitted it couldn't vouch for "no behaviour change", and the review asked to restore the old value.
+- Grok didn't ask: it announced "I'll read the plan…" and stopped, even after the nudge. Logged as #45.
+- Tested: unit tests for parsing, the note and the answer request; 35 pass. App launches.
+- Next: #45 (Grok's no-verdict reviews), then audit (due after #41–#43).
+
 ### 2026-12-11 — v010 released
 - Released **v010** (roles, mid-step notes, plan promises, PLAY). Universal binary, codesign OK, dmg VALID, version 10.
 - Next: #43.

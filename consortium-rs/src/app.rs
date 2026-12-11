@@ -1704,10 +1704,12 @@ impl App {
         let mut results = saved_note;
         let mut commands = Vec::new();
         let mut plays = Vec::new();
+        let mut asks = Vec::new();
         for l in &asked {
             match l {
                 project::Lookup::Run(cmd) => commands.push(cmd.clone()),
                 project::Lookup::Play(script) => plays.push(script.clone()),
+                project::Lookup::Ask(q) => asks.push(q.clone()),
                 other => {
                     let (label, result) = project::run_lookup(&folder, other);
                     labels.push(label);
@@ -1715,7 +1717,29 @@ impl App {
                 }
             }
         }
-        if commands.is_empty() && plays.is_empty() {
+        // A reviewer's question goes to the driver as a short side request.
+        let mut questions = Vec::new();
+        if let Some(chat) = self.chats.iter().find(|c| c.id == chat_id)
+            && let Some(driver) = chat.driver()
+        {
+            for q in asks.into_iter().take(1) {
+                if driver.key() == key {
+                    labels.push(format!("asked: {q}"));
+                    results.push(format!("ASK {q} -> you are the driver; decide this yourself."));
+                    continue;
+                }
+                let files = project::list_files(&folder);
+                let code = project::snapshot(&folder);
+                let req = conductor::answer_request(
+                    chat, driver, &name, &q, &self.user_name(), &self.settings.user_bio, &files, &code,
+                );
+                match self.key_for(driver.provider) {
+                    Ok(api_key) => questions.push((q, driver.name.clone(), driver.provider, driver.model_id.clone(), api_key, req)),
+                    Err(_) => results.push(format!("ASK {q} -> {} can't be reached (no API key).", driver.name)),
+                }
+            }
+        }
+        if commands.is_empty() && plays.is_empty() && questions.is_empty() {
             return Some(self.carry_on(&chat_id, message_id, &key, raw, labels, results));
         }
         let run = PendingRun {
@@ -1729,9 +1753,13 @@ impl App {
             results,
             commands,
         };
-        if !plays.is_empty() {
+        if !plays.is_empty() || !questions.is_empty() {
             // The hidden browser only reads the project's files, so it needs no OK.
-            self.set_activity(message_id, Activity::Running("the page in a hidden browser".into()));
+            let doing = match questions.first() {
+                Some((_, driver, ..)) if plays.is_empty() => format!("a question by {driver}"),
+                _ => "the page in a hidden browser".into(),
+            };
+            self.set_activity(message_id, Activity::Running(doing));
             self.playing.insert(message_id.to_string(), chat_id);
             let folder = run.folder.clone();
             return Some(Task::perform(
@@ -1739,6 +1767,17 @@ impl App {
                     let mut outs = Vec::new();
                     for script in plays {
                         outs.push(project::play(folder.clone(), script).await);
+                    }
+                    for (q, driver, provider, model, api_key, req) in questions {
+                        let answer = api::complete(provider, api_key, model, req).await;
+                        let answer = match answer {
+                            Ok(a) => conductor::final_text(&a).trim().to_string(),
+                            Err(e) => format!("(no answer: {e})"),
+                        };
+                        outs.push((
+                            format!("asked {driver}: {q} — {}", crate::views::truncate(&answer, 240)),
+                            format!("ASK {driver}: {q}\n{driver} answers: {answer}"),
+                        ));
                     }
                     outs
                 },

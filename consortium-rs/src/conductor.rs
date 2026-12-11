@@ -348,6 +348,20 @@ pub fn notes_text(notes: &[String]) -> String {
     )
 }
 
+/// Reviewers may ask the driver one question before deciding.
+fn ask_note(chat: &Chat, me: &Participant, cue: Cue) -> String {
+    let Some(driver) = chat.driver() else { return String::new() };
+    if !matches!(cue, Cue::Critique | Cue::ReviewCode) || driver.key() == me.key() {
+        return String::new();
+    }
+    format!(
+        "\n\nIf something looks odd and you can't tell whether {d} meant it, don't guess: ask first. Put \
+         `ASK: <one question>` on its own line and stop; {d}'s answer comes back to you, then you decide. One \
+         question at most, and only when the answer would change your verdict.",
+        d = driver.name
+    )
+}
+
 /// A reviewer's focus, for plan and code reviews when there are several reviewers.
 fn role_note(chat: &Chat, me: &Participant, cue: Cue) -> String {
     if !matches!(cue, Cue::Critique | Cue::ReviewCode) {
@@ -373,7 +387,7 @@ fn role_note(chat: &Chat, me: &Participant, cue: Cue) -> String {
 
 fn cue_note(chat: &Chat, me: &Participant, cue: Cue, code: &str) -> Option<String> {
     let note = cue_text(chat, cue, code)?;
-    let note = format!("{note}{}", role_note(chat, me, cue));
+    let note = format!("{note}{}{}", role_note(chat, me, cue), ask_note(chat, me, cue));
     let notes = notes_note(chat, cue);
     let ideas = ideas_note(chat, cue);
     // Writing turns end on the instruction itself, not on the code or test output above it.
@@ -491,7 +505,10 @@ fn cue_text(chat: &Chat, cue: Cue, code: &str) -> Option<String> {
                  worth fixing, list at most 4 numbered problems, each naming the file and what to change. If it \
                  must not be kept as it is (it doesn't run, it breaks what worked, it does something unsafe, or it \
                  ignores the plan), start your reply with {BLOCK}, then the numbered reasons. Block only for \
-                 serious problems. No praise, no style nits.)",
+                 serious problems. No praise, no style nits. And if something surprising has no reason given \
+                 (an unexplained change, an odd choice) and its answer would change your verdict, don't guess and \
+                 don't tell {driver} to \"verify\" it: your whole reply can be one line, `ASK: <question>`, and \
+                 {driver}'s answer comes back to you before you decide.)",
                 promises = if chat.project.quick {
                     ""
                 } else {
@@ -770,6 +787,34 @@ pub fn approval(text: &str) -> Option<String> {
     Some(rest.trim().to_string())
 }
 
+/// The driver's side request to answer a reviewer's question, mid-review.
+pub fn answer_request(
+    chat: &Chat,
+    driver: &Participant,
+    asker: &str,
+    question: &str,
+    user_name: &str,
+    user_bio: &str,
+    files: &[String],
+    code: &str,
+) -> ChatRequest {
+    let mut req = build_request(chat, driver, user_name, user_bio, Cue::Reply, files, code);
+    let ask = format!(
+        "(Moderator: {asker} is reviewing your work and asks you: \"{question}\" Answer in one to three plain \
+         sentences: why you did it that way, or admit it's a mistake if it is. No code blocks, no files, no \
+         lookups.)"
+    );
+    match req.turns.last_mut() {
+        Some(last) if last.role == Role::User => {
+            last.text.push_str("\n\n");
+            last.text.push_str(&ask);
+        }
+        _ => req.turns.push(Turn { role: Role::User, text: ask, images: Vec::new() }),
+    }
+    req.max_tokens = Some(2000);
+    req
+}
+
 /// The reminder for a reply that said it would look but asked for nothing.
 pub const LOOK_NUDGE: &str = "(App: you said you'd look, but your reply asked for nothing, so nothing was looked up. Your reply must contain the request itself, for example a line `READ: ui.js`, or for a web page:\n\nPLAY:\n```js\nclick('#start'); await wait(500); log(text('#status'));\n```\n\nWrite the lines now, or give your answer.)";
 
@@ -969,6 +1014,22 @@ mod tests {
         assert!(!only_announces("[APPROVE]"));
         assert!(!only_announces("1. ui.js: I'll leave the rest, but fix the timer."));
         assert!(!only_announces("The plan looks right to me and covers the request."));
+    }
+
+    #[test]
+    fn asking_the_driver() {
+        use crate::data::{Effort, Provider};
+        let part = |name: &str| Participant {
+            provider: Provider::OpenAI, effort: Effort::Low, model_id: name.into(), name: name.into(),
+            kind: ModelKind::Chat, vision: true, enabled: true, color: 0,
+        };
+        let mut chat = Chat::new(vec![part("Driver"), part("A")]);
+        chat.workspace = Workspace::Code;
+        assert!(ask_note(&chat, &part("A"), Cue::ReviewCode).contains("ASK:"));
+        assert_eq!(ask_note(&chat, &part("Driver"), Cue::ReviewCode), "");
+        assert_eq!(ask_note(&chat, &part("A"), Cue::Build), "");
+        let req = answer_request(&chat, &part("Driver"), "A", "Why samples?", "Brett", "", &[], "");
+        assert!(req.turns.last().unwrap().text.contains("A is reviewing your work and asks you: \"Why samples?\""));
     }
 
     #[test]
@@ -1921,6 +1982,13 @@ mod live_build {
                         let r = crate::project::run_command(root.clone(), cmd.clone()).await;
                         println!("--- RUN {cmd} -> {:?}", r.code);
                         results.push(format!("RUN {cmd} -> exit {:?}\n{}", r.code, r.output));
+                    }
+                    crate::project::Lookup::Ask(q) => {
+                        let req = answer_request(&chat, &driver, &reviewer.name, q, "Brett", "", &crate::project::list_files(&root), &crate::project::snapshot(&root));
+                        let a = crate::api::complete(driver.provider, s.key(driver.provider).to_string(), driver.model_id.clone(), req).await.unwrap();
+                        let a = final_text(&a).trim().to_string();
+                        println!("--- ASK {q}\n--- ANSWER {a}");
+                        results.push(format!("ASK {}: {q}\n{} answers: {a}", driver.name, driver.name));
                     }
                     other => { let (label, r) = crate::project::run_lookup(&root, other); println!("--- {label}"); results.push(r); }
                 }

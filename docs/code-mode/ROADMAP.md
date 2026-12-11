@@ -86,5 +86,6 @@ Status: todo / doing / done. Each item has a one-line test for "done".
 | 40 | You can't steer while a step runs (Claude Code takes a message mid-task) | done | A message sent while the driver works is queued and shown to it at its next round |
 | 41 | Nobody checks the result against the plan's promises | done | The code review lists each PLAN.md checklist item as done / missing, and missing ones go to the fix |
 | 42 | The visual check is a still picture; nobody clicks through the page | done | A reviewer can write a short click-through script (`PLAY:`) that runs in headless Chrome, and sees its log and an after-screenshot |
-| 43 | A reviewer's question to the driver has nowhere to go mid-review | todo | Reviewers can ask the driver one question (`ASK:`), answered before they decide |
+| 43 | A reviewer's question to the driver has nowhere to go mid-review | done | Reviewers can ask the driver one question (`ASK:`), answered before they decide |
 | 44 | Every new project starts from nothing about Brett's taste | todo | A per-user STYLE.md (in Consortium settings) that every driver reads: preferred stacks, look, test habits |
+| 45 | Grok as reviewer sometimes only announces ("I'll read the plan…") and never asks or decides, even after the nudge | todo | Such a reply is retried once with a fresh, shorter request; if it still has no verdict, it's marked "no review" and doesn't count as points or approval |

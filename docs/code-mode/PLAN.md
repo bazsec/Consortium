@@ -1,17 +1,12 @@
-# Plan: #43 Reviewers can ask the driver
+# Plan: #45 No-verdict reviews
 
 ## Goal
-A reviewer who isn't sure why something was done can ask the driver instead of guessing or raising a false problem.
+A review that never reaches a verdict (only "I'll check…") doesn't turn into fake problems for the driver, and gets one real second chance.
 
 ## Approach
-- In code and plan reviews, a reviewer may write `ASK <driver>: <one question>` as its whole reply (at most once per review).
-- The app gives the driver a short answer turn (no files), then the reviewer continues with the answer in hand.
-- Shown in the chat as a small question/answer exchange.
-
-## Files
-- `consortium-rs/src/conductor.rs` — parse ASK; Answer cue.
-- `consortium-rs/src/app.rs` — route the question and resume the review.
+- After the lookup nudge, if a Critique/ReviewCode reply still only announces, retry it once as a fresh request with a short, direct instruction last ("Reply now with [APPROVE], numbered problems, [BLOCK] or ASK:").
+- If the retry still has no verdict, mark the message "No review" (muted in the chat), skip it when collecting points, and don't count it as an approval.
 
 ## Tests
-- Unit: parse.
-- Live: a reviewer asks about a deliberate odd choice and then approves.
+- Unit: classification of no-verdict replies.
+- Live: Grok on the ask1 project.

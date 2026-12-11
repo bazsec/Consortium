@@ -570,6 +570,8 @@ pub enum Lookup {
     Run(String),
     /// A script that clicks through the project's web page in a hidden browser.
     Play(String),
+    /// A reviewer's question for the driver.
+    Ask(String),
 }
 
 const MAX_LOOKUPS: usize = 6;
@@ -675,6 +677,12 @@ pub fn parse_lookups(raw: &str) -> Vec<Lookup> {
             Lookup::Search(arg(7))
         } else if t.starts_with("LIST:") {
             Lookup::List(arg(5))
+        } else if t.starts_with("ASK:") {
+            let q = t[4..].trim().to_string();
+            if q.is_empty() {
+                continue;
+            }
+            Lookup::Ask(q)
         } else if t.starts_with("RUN:") {
             let cmd = t[4..].trim().trim_matches('`').trim().to_string();
             if cmd.is_empty() {
@@ -764,6 +772,7 @@ pub fn run_lookup(root: &Path, lookup: &Lookup) -> (String, String) {
         }
         Lookup::Run(cmd) => (format!("Ran `{cmd}`"), String::new()),
         Lookup::Play(_) => ("played the page".into(), String::new()),
+        Lookup::Ask(q) => (format!("asked: {q}"), String::new()),
     }
 }
 
@@ -1361,6 +1370,7 @@ mod tests {
             vec![Lookup::Play("click('#start');\nlog(text('#score'));".into()), Lookup::Read("app.js".into())]
         );
         assert_eq!(strip_lookups(reply), "Let me try it.");
+        assert_eq!(parse_lookups("ASK: Why is the deck shuffled from samples?"), vec![Lookup::Ask("Why is the deck shuffled from samples?".into())]);
         // A code block that isn't after PLAY: is just code.
         assert!(parse_lookups("```js\nclick('#a')\n```").is_empty());
     }
