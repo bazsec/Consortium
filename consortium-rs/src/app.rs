@@ -1929,16 +1929,12 @@ impl App {
                     .to_string();
                 return Some(self.carry_on(&chat_id, message_id, &key, raw, Vec::new(), vec![nudge]));
             }
-            // Approving a planned build without checking anything: one push to check first.
-            if l.cue == Cue::ReviewCode
-                && !l.checked
-                && !chat.project.quick
-                && message.looked.is_empty()
-                && conductor::bare_approval(&raw)
-            {
+            // Approving without checking anything: one push to check first (small changes too).
+            if l.cue == Cue::ReviewCode && !l.checked && message.looked.is_empty() && conductor::bare_approval(&raw) {
+                let push = if chat.project.quick { conductor::CHECK_FIRST_SMALL } else { conductor::CHECK_FIRST };
                 self.lookups.get_mut(message_id)?.checked = true;
                 self.running.remove(message_id);
-                return Some(self.carry_on(&chat_id, message_id, &key, raw, Vec::new(), vec![conductor::CHECK_FIRST.into()]));
+                return Some(self.carry_on(&chat_id, message_id, &key, raw, Vec::new(), vec![push.into()]));
             }
             // A fix is done: run the reviewers' PROOF scripts once; any that fail go back to the driver.
             // A review with PROOFs: run them once on the code as reviewed, so each is seen to fail.

@@ -91,3 +91,6 @@ A wrong diagnosis is the most expensive mistake in a bug fix, and one model can'
 ## Refactors are compared against the last commit, by one ordinary command (2026-12-11)
 "Behaviour must not change" is a claim tests only sample. A reviewer (not the model that refactored) writes the inputs; the app runs old and new and diffs. Built as one shell command through the normal RUN path, so it gets the same permission prompt, sandbox and scratch folder as everything else, with no new machinery. The last commit stands in for "before"; good enough when the team commits each approved step.
 
+## Crashes on bad input are always a reviewable problem (2026-12-11)
+Grok tested a missing folder, saw the traceback and approved, because "no style nits" and "block only serious problems" let it file a crash under taste. Saying plainly that a crash on bad input counts closes that gap without loosening the rule against nitpicking. Small changes also get the check-first push now: the 3-second rubber stamp cost more than the ~25 s of checking.
+

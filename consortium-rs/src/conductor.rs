@@ -512,10 +512,11 @@ fn role_note(chat: &Chat, me: &Participant, cue: Cue) -> String {
     let role = chat.role_of(&me.key());
     if role == crate::data::ReviewRole::AllRound {
         // A lone reviewer covers breaking it too.
-        return if cue == Cue::ReviewCode && !chat.project.quick && chat.project.folder.is_some() {
+        return if cue == Cue::ReviewCode && chat.project.folder.is_some() {
             "\n\nBefore deciding, also try to break it: run at least two edge cases the plan didn't mention \
              (boundary or impossible values, empty input, odd click orders) with RUN or PLAY, and report any that \
-             misbehave with the exact input."
+             misbehave with the exact input. A crash, traceback, panic or uncaught exception on bad input is \
+             misbehaving, unless the request says it should crash."
                 .to_string()
         } else {
             String::new()
@@ -681,7 +682,9 @@ fn cue_text(chat: &Chat, cue: Cue, code: &str) -> Option<String> {
             format!(
                 "(Moderator: {driver} just wrote the code below. Review it on your own, against the agreed plan.{quick} \
                  Check it would really run: missing files, wrong paths or imports, undefined names, logic bugs, \
-                 and anything the plan needs that's missing. If command results are included, a failing check is \
+                 and anything the plan needs that's missing. Hold new code to the project's own conventions: \
+                 errors, messages and exit codes handled the way the neighbouring code handles them (a crash or \
+                 traceback where the code next to it prints a message is a problem). If command results are included, a failing check is \
                  a problem to raise; you may also READ files or RUN a check yourself.{tests}{promises} Then answer one of three \
                  ways. If it's good as it is, reply with {APPROVE}{approve_alone}. If it has problems \
                  worth fixing, list at most 4 numbered problems, each naming the file and what to change. If it \
@@ -1185,6 +1188,13 @@ checklist. Check before you sign off. Nothing runs unless the line is in your re
 example:\n\nRUN: npm test\nRUN: node -e \"console.log(require('./index.js').parse('1h 1h'))\"\n\nUse the project's \
 real test command and at least two inputs the plan doesn't mention. You'll see the results, then tick each plan \
 promise with ✓ or ✗ and give your verdict.)";
+
+/// The same push for a change sized small, which has no plan checklist.
+pub const CHECK_FIRST_SMALL: &str = "(App: you approved without running or reading anything. Check before you sign \
+off. Nothing runs unless the line is in your reply, so write the lines now: RUN the project's check, and RUN at \
+least one edge case the change could break (an empty or bad input, a missing file, an error path), for example:\n\n\
+RUN: python3 -m unittest\nRUN: python3 -m app.cli export /no/such/dir/out.csv; echo exit:$?\n\nA crash or \
+traceback on bad input is a problem to raise. Then give your verdict.)";
 
 /// A response to the reviewers that left out its DECISIONS block (and asked
 /// no QUESTION), so nothing it adopted or kept would be recorded.
@@ -2102,12 +2112,13 @@ mod live_build {
                     }
                 }
                 let quick_now = chat.project.quick;
-                if asked.is_empty() && cue == Cue::ReviewCode && !quick_now && looked.is_empty() && bare_approval(&raw)
-                    && !extra.iter().any(|x| x.text == CHECK_FIRST)
+                let push = if quick_now { CHECK_FIRST_SMALL } else { CHECK_FIRST };
+                if asked.is_empty() && cue == Cue::ReviewCode && looked.is_empty() && bare_approval(&raw)
+                    && !extra.iter().any(|x| x.text == push)
                 {
                     println!("   (bare approval, asked to check first)");
                     extra.push(Turn { role: Role::Assistant, text: raw, images: vec![] });
-                    extra.push(Turn { role: Role::User, text: CHECK_FIRST.into(), images: vec![] });
+                    extra.push(Turn { role: Role::User, text: push.into(), images: vec![] });
                     continue;
                 }
                 let note = if cue == Cue::ReviewCode { RED_NOTE } else { PROOF_NOTE };
