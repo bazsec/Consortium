@@ -330,7 +330,7 @@ impl Effort {
 /// Providers whose APIs take an effort setting for reasoning models.
 pub fn supports_effort(provider: Provider, kind: ModelKind, model_id: &str) -> bool {
     kind == ModelKind::Chat
-        && matches!(provider, Provider::OpenAI | Provider::Anthropic | Provider::Gemini)
+        && matches!(provider, Provider::OpenAI | Provider::Anthropic | Provider::Gemini | Provider::Xai)
         && {
             let (family, variant) = simple_name(provider, model_id, None);
             let probe = ModelInfo {
@@ -1161,6 +1161,11 @@ mod name_tests {
 #[cfg(test)]
 mod durations {
     use super::short_duration;
+
+    #[test]
+    fn grok_takes_an_effort() {
+        assert!(super::supports_effort(super::Provider::Xai, super::ModelKind::Chat, "grok-4.7"));
+    }
 
     #[test]
     fn formats_step_lengths() {

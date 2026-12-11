@@ -6,6 +6,14 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — #61 speed: Grok was thinking at full effort every time
+- Timed every turn of the tenth audit's task (double jump + best times in the Godot game): 960 s in all; Grok's code review alone was 782 s (all model time, 482 chars out), its critique 93 s; ChatGPT's turns 6–46 s.
+- Cause: the effort setting was never sent to xAI, so Grok always ran at its own default. Probed `grok-4.7` on the same review: default 97 s, Low 23 s, Medium 65 s, High 124 s; xAI accepts low/medium/high. Now Grok gets its effort like the others (Max maps to "high" for xAI). The default effort is Medium.
+- Rerun with Grok at Low: 203 s in all (critique 45 s, review 65 s). Grok still blocked with real edge cases and used the new script block and $TMPDIR on its own. Result passes the Godot check and its test.
+- Found and fixed: Grok glued `RUN:` to the end of a sentence ("…a bad save file.RUN:"), so its script never ran and the request was read as its verdict. A trailing `RUN:`/`PLAY:` now opens the script; the sentence is kept.
+- Tested: Grok takes an effort; glued keyword parses (and "RERUN:" doesn't); 53 pass.
+- Next: #62 game tests writing outside the project.
+
 ### 2026-12-11 — #37 time per step
 - Each model reply now records how long it took, from its start to its end, including its lookups and commands, and shows it after the step badge ("Review · 1m 42s"). Saved with the chat, so slow steps can be found later (#61). Cost per step isn't done: it needs token counts from each provider.
 - Tested: duration format (8s, 2m 10s, 1h 4m); 52 pass; app launches. Not seen on screen yet.

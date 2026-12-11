@@ -355,6 +355,8 @@ fn openai_body(provider: Provider, model: &str, req: &ChatRequest) -> Value {
             (_, Effort::High) => "high",
             // Gemini 4 Carbon tops out at "high".
             (Provider::Gemini, Effort::Max) if model.contains("carbon") => "high",
+            // xAI's levels stop at "high".
+            (Provider::Xai, Effort::Max) => "high",
             (_, Effort::Max) => "xhigh",
         };
         body["reasoning_effort"] = json!(value);

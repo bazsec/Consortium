@@ -73,3 +73,6 @@ Brett wants native games. The driver picks Rust (macroquad for small 2D, Bevy fo
 ## Accept loosely labelled code only in writing turns (2026-12-11)
 Models often head code with `**path**` or a fence like ```` ```rust src/main.rs ```` instead of `FILE:`. Builds and fixes accept these so the code is saved. Plans and reviews keep the strict format: a reviewer quoting a snippet under a file name must never overwrite that file.
 
+## Send effort to every provider that takes it (2026-12-11)
+xAI accepts `reasoning_effort` (low/medium/high) on grok-4.7, and leaving it out meant its slowest default: a 13-minute review. The app now sends each model's chosen effort to xAI too. Brett can set reviewers to Low for speed; Medium stays the default. Measured on one review: none 97 s, Low 23 s, Medium 65 s, High 124 s.
+

@@ -1681,12 +1681,16 @@ mod live_build {
             let mut extra: Vec<Turn> = Vec::new();
             let mut saved = Vec::new();
             let mut looked = Vec::new();
+            let turn_started = std::time::Instant::now();
+            let chars_before = chars_out;
+            let mut model_secs = 0f64;
             for _round in 0..8 {
                 let mut req = base.clone();
                 req.turns.extend(extra.iter().cloned());
                 req.max_tokens = Some(if cue.writes_files() { 32000 } else { 8000 });
                 use futures::StreamExt;
                 let mut text = String::new();
+                let asked_at = std::time::Instant::now();
                 let mut stream = std::pin::pin!(crate::api::stream_chat(me.provider, s.key(me.provider).to_string(), me.model_id.clone(), req));
                 while let Some(ev) = stream.next().await {
                     match ev {
@@ -1696,8 +1700,9 @@ mod live_build {
                     }
                 }
                 chars_out += text.len();
+                model_secs += asked_at.elapsed().as_secs_f64();
                 let raw = final_text(&text);
-                let (prose, blocks, cut) = crate::project::parse_files(&raw);
+                let (prose, blocks, cut) = if cue.writes_files() { crate::project::parse_files_writing(&raw) } else { crate::project::parse_files(&raw) };
                 if !cut.is_empty() { println!("!! cut off while writing {cut:?}"); }
                 let (written, refused) = crate::project::write_files(&root, &blocks);
                 if !refused.is_empty() { println!("!! refused {refused:?}"); }
@@ -1722,6 +1727,7 @@ mod live_build {
                     continue;
                 }
                 if asked.is_empty() {
+                    println!("   [time] {:?} by {}: {:.0}s total, {:.0}s waiting on the model, {} chars out, {} rounds", cue, me.name, turn_started.elapsed().as_secs_f64(), model_secs, chars_out - chars_before, _round + 1);
                     return (prose, saved, looked);
                 }
                 lookups_total += asked.len();
@@ -2180,6 +2186,44 @@ mod live_build {
         }
         let t = final_text(&text);
         println!("===== REVIEW\n{t}\n===== promises {:?}\n===== approved {}", promises(&t), approval(&t).is_some());
+    }
+
+    /// cargo test live_grok_effort -- --ignored --nocapture   (OUT=a project, MSG=its request)
+    /// Times the same code review by Grok with no effort and with each effort, to see what xAI accepts.
+    #[tokio::test]
+    #[ignore]
+    async fn live_grok_effort() {
+        let s = crate::data::Store::open().load_settings();
+        let part = |provider, id: &str, name: &str| Participant {
+            provider, effort: Effort::Low, model_id: id.into(), name: name.into(),
+            kind: ModelKind::Chat, vision: false, enabled: true, color: 0,
+        };
+        let driver = part(Provider::OpenAI, "gpt-6.2-astra", "ChatGPT");
+        let reviewer = part(Provider::Xai, &std::env::var("GROK").unwrap_or_else(|_| "grok-4.7".into()), "Grok");
+        let root = std::path::PathBuf::from(std::env::var("OUT").expect("OUT"));
+        let mut chat = Chat::new(vec![driver.clone(), reviewer.clone()]);
+        chat.workspace = Workspace::Code;
+        chat.project.folder = Some(root.clone());
+        chat.project.quick = true;
+        let as_model = |p: &Participant| Author::Model { provider: p.provider, model_id: p.model_id.clone(), name: p.name.clone(), color: 0 };
+        let msg = |author, stage, content: &str| ChatMessage {
+            id: crate::data::new_id(), author, content: content.into(), images: vec![], timestamp: 0, error: false, pending: false,
+            stage, files: vec![], looked: vec![], earlier: vec![], shot: None, changes: vec![], undone: false, took_ms: None,
+        };
+        chat.messages.push(msg(Author::User, None, &std::env::var("MSG").unwrap_or_default()));
+        chat.messages.push(msg(as_model(&driver), Some(Stage::Build), "Built it; the checks pass."));
+        let base = build_request(&chat, &reviewer, "Brett", "", Cue::ReviewCode, &crate::project::list_files(&root), &crate::project::snapshot(&root));
+        for effort in [None, Some(Effort::Low), Some(Effort::Medium), Some(Effort::High)] {
+            let mut req = base.clone();
+            req.effort = effort;
+            req.max_tokens = Some(8000);
+            let started = std::time::Instant::now();
+            let r = crate::api::complete(reviewer.provider, s.key(reviewer.provider).to_string(), reviewer.model_id.clone(), req).await;
+            match r {
+                Ok(t) => println!("effort {effort:?}: {:.0}s, {} chars: {}", started.elapsed().as_secs_f64(), t.len(), final_text(&t).chars().take(90).collect::<String>().replace('\n', " ")),
+                Err(e) => println!("effort {effort:?}: ERROR {}", e.chars().take(200).collect::<String>()),
+            }
+        }
     }
 
     /// cargo test live_sees_files -- --ignored --nocapture   (OUT=a project; MATCH=deepseek)

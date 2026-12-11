@@ -856,8 +856,22 @@ fn block_line(t: &str) -> Option<bool> {
     match t.as_str() {
         "PLAY:" => Some(true),
         "RUN:" | "RUN: sh" | "RUN: bash" | "RUN: zsh" | "RUN: shell" => Some(false),
-        _ => None,
+        // Glued to the end of a sentence: "…a bad save file.RUN:"
+        _ => block_tail(&t).map(|(_, page)| page),
     }
+}
+
+/// A sentence that ends with `RUN:` or `PLAY:`: the sentence, and whether it's PLAY.
+fn block_tail(t: &str) -> Option<(&str, bool)> {
+    for (word, page) in [("PLAY:", true), ("RUN:", false)] {
+        if let Some(before) = t.strip_suffix(word)
+            && !before.is_empty()
+            && !before.ends_with(|c: char| c.is_alphanumeric() || c == '_')
+        {
+            return Some((before.trim_end(), page));
+        }
+    }
+    None
 }
 
 /// A one-line command with a heredoc (`<< 'PY'`): its body can't come along
@@ -911,6 +925,10 @@ pub fn strip_lookups(text: &str) -> String {
         }
         if fence == 0 && is_play_line(t) {
             want_play = true;
+            // Keep a sentence the keyword was glued to.
+            if let Some((before, _)) = block_tail(t.trim_end_matches(['`', '*', ' '])) {
+                kept.push(before);
+            }
             continue;
         }
         if !t.is_empty() {
@@ -1892,6 +1910,11 @@ mod tests {
         let shown = strip_lookups(reply);
         assert!(shown.starts_with("Checking edges.") && shown.contains("echo not a lookup"));
         assert!(!shown.contains("RUN") && !shown.contains("print(1 + 1)"), "{shown}");
+        // The keyword glued to the end of a sentence still opens a script.
+        let glued = "I'm running a few cases.RUN:\n```sh\necho hi\n```";
+        assert_eq!(parse_lookups(glued), vec![Lookup::Run("echo hi".into())]);
+        assert_eq!(strip_lookups(glued), "I'm running a few cases.");
+        assert!(parse_lookups("We should RERUN:\n```sh\necho no\n```").is_empty());
         assert!(lone_heredoc("python3 - << 'PY'"));
         assert!(lone_heredoc("cat <<EOF > x.txt"));
         assert!(!lone_heredoc("grep x <<< \"$s\""));
