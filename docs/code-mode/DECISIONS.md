@@ -64,3 +64,6 @@ Codex and Claude Code commit when asked. A commit is something Brett owns, so th
 ## git init only for empty folders (2026-12-11)
 Turning someone's existing folder into a repository is a surprise, so it's a button there. An empty folder is a new project, where history only helps, so it starts as a repository automatically.
 
+## Tell models the text lines are their only tools (2026-12-11)
+Grok's reasoning showed it believed it could run commands itself, so it "ran" them in its head and replied with only an announcement. Nudges after the fact helped a little; saying up front that nothing runs unless the line is in the reply fixed most cases. Native function calling per provider would also work but would split the app into per-provider tool code; the text protocol stays.
+

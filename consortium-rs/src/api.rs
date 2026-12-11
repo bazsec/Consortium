@@ -488,6 +488,23 @@ pub fn stream_chat(provider: Provider, key: String, model: String, req: ChatRequ
                         _ => None,
                     }
                 } else {
+                    // Debugging aid for odd replies: how the stream ended and anything that isn't text.
+                    if std::env::var("CONSORTIUM_DEBUG_STREAM").is_ok() {
+                        if let Some(r) = event.pointer("/choices/0/finish_reason").filter(|v| !v.is_null()) {
+                            eprintln!("[stream] finish_reason {r}");
+                        }
+                        if let Some(d) = event.pointer("/choices/0/delta").and_then(Value::as_object) {
+                            let other: Vec<&String> = d.keys().filter(|k| !matches!(k.as_str(), "content" | "role")).collect();
+                            if !other.is_empty() && std::env::var("CONSORTIUM_DEBUG_STREAM").as_deref() != Ok("reasoning") {
+                                eprintln!("[stream] delta has {other:?}");
+                            }
+                            if std::env::var("CONSORTIUM_DEBUG_STREAM").as_deref() == Ok("reasoning")
+                                && let Some(r) = d.get("reasoning_content").and_then(Value::as_str)
+                            {
+                                eprint!("{r}");
+                            }
+                        }
+                    }
                     event.pointer("/choices/0/delta/content").and_then(Value::as_str)
                 };
                 if let Some(delta) = delta

@@ -1,12 +1,11 @@
-# Plan: #49 A reviewer who tries to break it
+# Plan: #50 Real commit messages
 
 ## Goal
-Someone on the team tries hostile and edge-case inputs before approving, like a tester would, so bugs outside the plan get caught.
+The commit offer uses a short summary the driver wrote, like a good commit subject, not the request cut short.
 
 ## Approach
-- New review role **Breaker**: first in the rotation when there are 2+ reviewers. Its focus text: try to break it — boundary values, empty and huge input, wrong types, impossible values (negative sizes, below absolute zero), and for pages, odd click orders; RUN or PLAY at least three such cases and report what broke.
-- A lone reviewer (All-round) also gets one line: "before deciding, try at least two edge cases with RUN or PLAY".
+- Build and Fix prompts: end with `COMMIT: <imperative summary, under 60 characters>` before NEXT.
+- The app takes it off the reply (not shown as prose) and keeps the latest on the chat; the commit offer uses it, falling back to the request.
 
 ## Tests
-- Unit: rotation starts with Breaker; prompt text.
-- Live: Grok as the lone reviewer on the audit-7 converter; does it find the absolute-zero bug?
+- Unit: parse and strip the line; fallback.

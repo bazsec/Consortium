@@ -158,7 +158,10 @@ fn code_system_prompt(chat: &Chat, me: &Participant, user_name: &str, user_bio: 
              The human approves each command before it runs, and its output comes back to you. Use short, \
              non-interactive commands that finish on their own (no dev servers or watchers). Ask only for what \
              you need (at most 6 at a time). FILE and EDIT blocks in the same reply are saved before the \
-             lookups run, so you can change code and then RUN a test to check it.",
+             lookups run, so you can change code and then RUN a test to check it. These lines are your only \
+             tools: you have no function calls, code runner or browser of your own, and nothing is looked up or \
+             run unless the line itself is in your reply text. Saying you'll do it, or doing it in your head, does \
+             nothing.",
         );
     }
     if let Some(folder) = &chat.project.folder
@@ -369,7 +372,15 @@ fn role_note(chat: &Chat, me: &Participant, cue: Cue) -> String {
     }
     let role = chat.role_of(&me.key());
     if role == crate::data::ReviewRole::AllRound {
-        return String::new();
+        // A lone reviewer covers breaking it too.
+        return if cue == Cue::ReviewCode && !chat.project.quick && chat.project.folder.is_some() {
+            "\n\nBefore deciding, also try to break it: run at least two edge cases the plan didn't mention \
+             (boundary or impossible values, empty input, odd click orders) with RUN or PLAY, and report any that \
+             misbehave with the exact input."
+                .to_string()
+        } else {
+            String::new()
+        };
     }
     let others: Vec<String> = chat
         .reviewers()
@@ -1077,15 +1088,19 @@ mod tests {
         // One reviewer covers everything, and its prompt says nothing about roles.
         assert_eq!(chat.role_of(&part("A").key()), ReviewRole::AllRound);
         assert_eq!(role_note(&chat, &part("A"), Cue::ReviewCode), "");
+        // With a project folder, a lone reviewer is asked to try edge cases too.
+        chat.project.folder = Some(std::path::PathBuf::from("/p"));
+        assert!(role_note(&chat, &part("A"), Cue::ReviewCode).contains("try to break it"));
+        assert_eq!(role_note(&chat, &part("A"), Cue::Critique), "");
         chat.participants.extend([part("B"), part("C")]);
         let roles: Vec<ReviewRole> = ["A", "B", "C"].iter().map(|n| chat.role_of(&part(n).key())).collect();
-        assert_eq!(roles, vec![ReviewRole::Correctness, ReviewRole::Experience, ReviewRole::Tests]);
+        assert_eq!(roles, vec![ReviewRole::Breaker, ReviewRole::Correctness, ReviewRole::Experience]);
         // The human gives A the Tests role; the rotation skips it for the others.
         chat.project.roles.insert(part("A").key(), ReviewRole::Tests);
         let roles: Vec<ReviewRole> = ["A", "B", "C"].iter().map(|n| chat.role_of(&part(n).key())).collect();
-        assert_eq!(roles, vec![ReviewRole::Tests, ReviewRole::Correctness, ReviewRole::Experience]);
-        let note = role_note(&chat, &part("B"), Cue::ReviewCode);
-        assert!(note.contains("correctness") && note.contains("A (Tests)") && note.contains("C (Experience)"), "{note}");
+        assert_eq!(roles, vec![ReviewRole::Tests, ReviewRole::Breaker, ReviewRole::Correctness]);
+        let note = role_note(&chat, &part("C"), Cue::ReviewCode);
+        assert!(note.contains("correctness") && note.contains("A (Tests)") && note.contains("B (Breaker)"), "{note}");
         assert_eq!(role_note(&chat, &part("B"), Cue::Build), "");
     }
 
@@ -1983,7 +1998,7 @@ mod live_build {
         let reviewer = if std::env::var("GPT_REVIEWS").is_ok() { part(Provider::OpenAI, "gpt-6.2-astra", "ChatGPT") } else { part(Provider::Xai, "grok-4.7", "Grok") };
         let root = std::path::PathBuf::from(std::env::var("OUT").expect("OUT"));
         let mut chat = Chat::new(vec![driver.clone(), reviewer.clone()]);
-        chat.project.quick = true;
+        chat.project.quick = std::env::var("FULL").is_err();
         chat.workspace = Workspace::Code;
         chat.project.folder = Some(root.clone());
         let as_model = |p: &Participant| Author::Model { provider: p.provider, model_id: p.model_id.clone(), name: p.name.clone(), color: 0 };
@@ -2016,6 +2031,9 @@ mod live_build {
             let t = final_text(&text);
             let asked = crate::project::parse_lookups(&t);
             println!("===== ROUND {round}: {} lookups", asked.len());
+            if asked.is_empty() && only_announces(&t) && std::env::var("RAW").is_ok() {
+                println!("--- RAW ({} chars):\n{}\n--- END RAW", text.len(), text.chars().take(3000).collect::<String>());
+            }
             if asked.is_empty() && only_announces(&t) && round == 0 {
                 println!("--- NUDGED after: {t}");
                 extra.push(Turn { role: Role::Assistant, text: t, images: vec![] });

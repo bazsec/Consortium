@@ -715,6 +715,8 @@ pub enum ReviewRole {
     /// Everything: the only reviewer, or the human's choice.
     #[default]
     AllRound,
+    /// Tries to break it: edge cases and hostile input, actually run.
+    Breaker,
     Correctness,
     Experience,
     Tests,
@@ -722,15 +724,22 @@ pub enum ReviewRole {
 }
 
 impl ReviewRole {
-    pub const ALL: [ReviewRole; 5] =
-        [ReviewRole::AllRound, ReviewRole::Correctness, ReviewRole::Experience, ReviewRole::Tests, ReviewRole::Security];
+    pub const ALL: [ReviewRole; 6] = [
+        ReviewRole::AllRound,
+        ReviewRole::Breaker,
+        ReviewRole::Correctness,
+        ReviewRole::Experience,
+        ReviewRole::Tests,
+        ReviewRole::Security,
+    ];
     /// The order roles are handed out when there are several reviewers.
-    const ROTATION: [ReviewRole; 4] =
-        [ReviewRole::Correctness, ReviewRole::Experience, ReviewRole::Tests, ReviewRole::Security];
+    const ROTATION: [ReviewRole; 5] =
+        [ReviewRole::Breaker, ReviewRole::Correctness, ReviewRole::Experience, ReviewRole::Tests, ReviewRole::Security];
 
     pub fn label(self) -> &'static str {
         match self {
             ReviewRole::AllRound => "All-round",
+            ReviewRole::Breaker => "Breaker",
             ReviewRole::Correctness => "Correctness",
             ReviewRole::Experience => "Experience",
             ReviewRole::Tests => "Tests",
@@ -742,6 +751,12 @@ impl ReviewRole {
     pub fn focus(self) -> &'static str {
         match self {
             ReviewRole::AllRound => "everything",
+            ReviewRole::Breaker => {
+                "breaking it: like a hostile tester, try boundary values, empty and huge input, wrong types, \
+                 impossible values (negative sizes, dates that don't exist, temperatures below absolute zero) and, \
+                 for a page, odd click orders. Actually try at least three such cases with RUN or PLAY before \
+                 deciding, and report each one that misbehaves with the exact input"
+            }
             ReviewRole::Correctness => {
                 "correctness: does it run, is the logic right, are edge cases and errors handled, does it match the plan"
             }
