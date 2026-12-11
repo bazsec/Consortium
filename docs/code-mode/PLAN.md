@@ -1,12 +1,13 @@
-# Plan: #12 Stop halts everything, cleanly
+# Plan: #51 No rubber-stamp approvals
 
 ## Goal
-Stop mid-build leaves no half-written files and no running command, and says what state it left.
+A reviewer of a planned (non-small) build can't sign off without checking anything.
 
 ## Approach
-- Check what Stop does today in each step (streaming, lookups, commands, plays, screenshots, asks).
-- Files are only written when a reply's blocks are complete, so a cut-off reply writes nothing: verify, including FILE blocks finished before Stop.
-- After Stop, a short note in the chat: what was in progress, and which files (if any) were already written this step, with Undo.
+- A "bare" approval: ReviewCode, not quick, project folder set, reply approves, has no ✓/✗ checklist and this reviewer ran or read nothing this turn.
+- First time: push back once ("You approved without checking anything. RUN the tests or two edge cases, tick each plan promise ✓/✗, then give your verdict.").
+- If it's still bare: keep the approval but mark it "approved without checking" in the chat, so Brett sees it.
 
 ## Tests
-- Unit: stopping during each activity leaves the chat idle.
+- Unit: `bare_approval` detection.
+- Live: Grok on the audit-8 library, several runs; count bare approvals before and after.

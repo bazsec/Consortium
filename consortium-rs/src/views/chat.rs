@@ -43,7 +43,7 @@ pub fn view(app: &App, p: Pal) -> Element<'_, Message> {
             .padding(Padding { top: 28.0, bottom: 28.0, left: 28.0, right: 28.0 }),
         )
         .id(MESSAGES_SCROLL)
-        .anchor_bottom()
+        .on_scroll(Message::MessagesScrolled)
         .height(Length::Fill)
         .style(style::scroller(p))
         .into()

@@ -135,6 +135,8 @@ struct Lookups {
     nudged: bool,
     /// A review already pressed for a verdict after only announcing.
     pressed: bool,
+    /// A review already asked to check before approving.
+    checked: bool,
 }
 
 /// How the open project relates to git.
@@ -303,6 +305,8 @@ pub struct App {
     pub connecting: bool,
 
     pub composer: text_editor::Content,
+    /// The message list keeps scrolling to new replies only while it's at the bottom.
+    follow: bool,
     pub attachments: Vec<PathBuf>,
     pub rendered: HashMap<String, Rendered>,
     running: HashMap<String, (String, Handle)>, // message id -> (chat id, task)
@@ -371,6 +375,8 @@ pub struct App {
 
 #[derive(Debug, Clone)]
 pub enum Message {
+    /// The message list moved (by the user or by new content).
+    MessagesScrolled(iced::widget::scrollable::Viewport),
     // Onboarding
     OnboardingNext,
     OnboardingBack,
@@ -515,6 +521,7 @@ impl App {
             access_checking: false,
             connecting: false,
             composer: text_editor::Content::new(),
+            follow: true,
             attachments: Vec::new(),
             rendered: HashMap::new(),
             running: HashMap::new(),
@@ -568,7 +575,8 @@ impl App {
         } else {
             Task::none()
         };
-        (app, task)
+        // Open on the latest messages.
+        (app, Task::batch([task, operation::snap_to_end(MESSAGES_SCROLL)]))
     }
 
     pub fn title(&self) -> String {
@@ -949,7 +957,13 @@ impl App {
 
     // ---------- Conversation flow ----------
 
+    /// Keeps up with new replies, unless the user has scrolled up to read.
+    fn scroll_end(&self) -> Task<Message> {
+        if self.follow { operation::snap_to_end(MESSAGES_SCROLL) } else { Task::none() }
+    }
+
     fn send(&mut self) -> Task<Message> {
+        self.follow = true;
         let Some(chat_id) = self.current.clone() else { return Task::none() };
         let code = self.current_chat().is_some_and(|c| c.workspace == Workspace::Code);
         if self.is_busy(&chat_id) {
@@ -1010,10 +1024,10 @@ impl App {
 
         // Code mode: the driver plans first and the others review it.
         if code && !mentions {
-            return Task::batch([operation::snap_to_end(MESSAGES_SCROLL), self.begin_step(&chat_id, Step::Planning)]);
+            return Task::batch([self.scroll_end(), self.begin_step(&chat_id, Step::Planning)]);
         }
 
-        let mut tasks = vec![operation::snap_to_end(MESSAGES_SCROLL)];
+        let mut tasks = vec![self.scroll_end()];
         // Asked for a picture: brands that can draw answer with one; the
         // rest reply in words as usual.
         let prompt = conductor::image_prompt(&text);
@@ -1067,7 +1081,7 @@ impl App {
             participant,
             cue: Cue::Discuss,
         }));
-        Task::batch([self.next_turn(), operation::snap_to_end(MESSAGES_SCROLL)])
+        Task::batch([self.next_turn(), self.scroll_end()])
     }
 
     fn next_turn(&mut self) -> Task<Message> {
@@ -1470,7 +1484,7 @@ impl App {
                     r.waiting.insert(id.clone());
                 }
                 if looks_up {
-                    self.lookups.insert(id.clone(), Lookups { cue, turns: Vec::new(), rounds: 0, nudged: false, pressed: false });
+                    self.lookups.insert(id.clone(), Lookups { cue, turns: Vec::new(), rounds: 0, nudged: false, pressed: false, checked: false });
                 }
                 self.activity.insert(id.clone(), (std::time::Instant::now(), Activity::Thinking));
                 id
@@ -1564,6 +1578,11 @@ impl App {
             .and_then(|c| c.project.folder.clone());
         let mut wrote_files = false;
         let stopped = self.stopping;
+        let quick_now = self
+            .running
+            .get(message_id)
+            .and_then(|(c, _)| self.chats.iter().find(|x| &x.id == c))
+            .is_none_or(|c| c.project.quick || c.project.folder.is_none());
         let Some((chat_id, message)) = self.find_message(message_id) else { return Task::none() };
         message.pending = false;
         let remove = match error {
@@ -1604,6 +1623,14 @@ impl App {
                     let (rest, idea) = conductor::split_idea(&message.content);
                     message.content = rest;
                     pitched = idea;
+                    // Still a rubber stamp after the push: it counts, but says so.
+                    if message.stage == Some(Stage::CodeReview)
+                        && !quick_now
+                        && message.looked.is_empty()
+                        && conductor::bare_approval(&message.content)
+                    {
+                        message.content = conductor::label_unchecked(&message.content);
+                    }
                     // Still no verdict: it doesn't count as problems, nor as an approval.
                     if conductor::only_announces(&message.content) {
                         message.content = format!(
@@ -1614,7 +1641,7 @@ impl App {
                     }
                 }
                 if matches!(message.stage, Some(Stage::Build | Stage::Fix)) {
-                    let (prose, files, cut) = project::parse_files(&message.content);
+                    let (prose, files, cut) = project::parse_files_writing(&message.content);
                     let mut notes = Vec::new();
                     match &folder {
                         // Stopped mid-reply: save none of it, so the project isn't left half-changed.
@@ -1781,7 +1808,7 @@ impl App {
         if asked.is_empty() {
             // A writing turn that described a change but sent no files gets one reminder.
             let l = self.lookups.get(message_id)?;
-            let (_, blocks, cut) = project::parse_files(&raw);
+            let (_, blocks, cut) = if l.cue.writes_files() { project::parse_files_writing(&raw) } else { project::parse_files(&raw) };
             let wrote = message.files.len() + blocks.len() + cut.len() > 0;
             if l.cue.writes_files() && !l.nudged && !wrote && !raw.trim().is_empty() {
                 self.lookups.get_mut(message_id)?.nudged = true;
@@ -1790,6 +1817,17 @@ impl App {
                              now as FILE or EDIT blocks, then run the check.)"
                     .to_string();
                 return Some(self.carry_on(&chat_id, message_id, &key, raw, Vec::new(), vec![nudge]));
+            }
+            // Approving a planned build without checking anything: one push to check first.
+            if l.cue == Cue::ReviewCode
+                && !l.checked
+                && !chat.project.quick
+                && message.looked.is_empty()
+                && conductor::bare_approval(&raw)
+            {
+                self.lookups.get_mut(message_id)?.checked = true;
+                self.running.remove(message_id);
+                return Some(self.carry_on(&chat_id, message_id, &key, raw, Vec::new(), vec![conductor::CHECK_FIRST.into()]));
             }
             // A review that still only announces after the reminder: press once for a verdict.
             if l.nudged && !l.pressed && matches!(l.cue, Cue::Critique | Cue::ReviewCode) && conductor::only_announces(&raw) {
@@ -1809,7 +1847,8 @@ impl App {
         self.running.remove(message_id);
         // Files come first, so a reply can change code and then test it.
         let mut saved_note = Vec::new();
-        let (_, blocks, _) = project::parse_files(&raw);
+        let writing = self.lookups.get(message_id).is_some_and(|l| l.cue.writes_files());
+        let (_, blocks, _) = if writing { project::parse_files_writing(&raw) } else { project::parse_files(&raw) };
         if !blocks.is_empty() {
             let (written, refused, changes) = project::write_files_tracked(&folder, &blocks);
             if !written.is_empty() {
@@ -1937,7 +1976,7 @@ impl App {
         } else {
             self.set_activity(&message_id, Activity::WaitingForOk);
             self.permission.entry(chat_id).or_default().push_back(run);
-            operation::snap_to_end(MESSAGES_SCROLL)
+            self.scroll_end()
         }
     }
 
@@ -2094,7 +2133,12 @@ impl App {
         });
         let Some(chat) = self.chat_mut(chat_id) else { return Task::none() };
         let Some(message) = chat.messages.iter_mut().find(|m| m.id == message_id) else { return Task::none() };
-        let (prose, _, _) = project::parse_files(&conductor::final_text(&message.content));
+        let text = conductor::final_text(&message.content);
+        let (prose, _, _) = if matches!(message.stage, Some(Stage::Build | Stage::Fix)) {
+            project::parse_files_writing(&text)
+        } else {
+            project::parse_files(&text)
+        };
         let said = project::strip_lookups(&prose);
         if !said.is_empty() {
             message.earlier.push(said);
@@ -2310,7 +2354,15 @@ impl App {
                 self.attachments.clear();
                 operation::focus(COMPOSER)
             }
+            Message::MessagesScrolled(view) => {
+                let bottom = at_bottom(view.absolute_offset().y, view.content_bounds().height, view.bounds().height);
+                // Back at the bottom by hand: snap, so the list follows new content again.
+                let task = if bottom && !self.follow { operation::snap_to_end(MESSAGES_SCROLL) } else { Task::none() };
+                self.follow = bottom;
+                task
+            }
             Message::SelectChat(id) => {
+                self.follow = true;
                 if self.current.as_ref() != Some(&id) {
                     if let Some(c) = self.chats.iter().find(|c| c.id == id) {
                         self.workspace = c.workspace;
@@ -2319,7 +2371,7 @@ impl App {
                     self.render_current();
                     self.attachments.clear();
                 }
-                Task::batch([operation::snap_to_end(MESSAGES_SCROLL), operation::focus(COMPOSER)])
+                Task::batch([self.scroll_end(), operation::focus(COMPOSER)])
             }
             Message::DeleteChat(id) => {
                 let running: Vec<String> =
@@ -2504,7 +2556,7 @@ impl App {
                     }
                     None => self.new_chat(),
                 }
-                Task::batch([operation::snap_to_end(MESSAGES_SCROLL), operation::focus(COMPOSER)])
+                Task::batch([self.scroll_end(), operation::focus(COMPOSER)])
             }
             Message::PickFolder => Task::perform(
                 async {
@@ -2586,7 +2638,7 @@ impl App {
             undone: false,
                 });
                 self.save_chat(&id);
-                Task::batch([operation::snap_to_end(MESSAGES_SCROLL), self.begin_step(&id, Step::Settling)])
+                Task::batch([self.scroll_end(), self.begin_step(&id, Step::Settling)])
             }
             Message::AnotherRound => {
                 let Some(id) = self.current.clone() else { return Task::none() };
@@ -2596,7 +2648,7 @@ impl App {
                 if let Some(c) = self.chat_mut(&id) {
                     c.project.question = None;
                 }
-                Task::batch([operation::snap_to_end(MESSAGES_SCROLL), self.begin_step(&id, Step::Critiquing)])
+                Task::batch([self.scroll_end(), self.begin_step(&id, Step::Critiquing)])
             }
             Message::Idea(index, action) => {
                 let Some(id) = self.current.clone() else { return Task::none() };
@@ -2795,7 +2847,7 @@ impl App {
                     BlockChoice::FixAgain => {
                         self.fix_rounds.remove(&id);
                         self.save_chat(&id);
-                        Task::batch([operation::snap_to_end(MESSAGES_SCROLL), self.begin_step(&id, Step::Fixing)])
+                        Task::batch([self.scroll_end(), self.begin_step(&id, Step::Fixing)])
                     }
                     BlockChoice::Keep => {
                         c.project.decisions.push(Decision {
@@ -2887,7 +2939,7 @@ impl App {
                 } else {
                     format!("Undid most changes, but not: {}", problems.join(", "))
                 };
-                Task::batch([self.notify(note), operation::snap_to_end(MESSAGES_SCROLL)])
+                Task::batch([self.notify(note), self.scroll_end()])
             }
             Message::AllowRun(choice) => {
                 let Some(id) = self.current.clone() else { return Task::none() };
@@ -2997,7 +3049,7 @@ impl App {
                 if let Some(c) = self.chat_mut(&id) {
                     c.project.question = None;
                 }
-                Task::batch([operation::snap_to_end(MESSAGES_SCROLL), self.begin_step(&id, Step::Building)])
+                Task::batch([self.scroll_end(), self.begin_step(&id, Step::Building)])
             }
             Message::CheckUpdates { manual } => {
                 if matches!(self.updater, Updater::Downloading(_)) {
@@ -3655,6 +3707,24 @@ fn user_note(text: String) -> ChatMessage {
         shot: None,
         changes: Vec::new(),
         undone: false,
+    }
+}
+
+/// Whether a scrolled list is at (or within a few pixels of) its end.
+fn at_bottom(offset: f32, content: f32, visible: f32) -> bool {
+    content <= visible + 1.0 || offset >= content - visible - 24.0
+}
+
+#[cfg(test)]
+mod following {
+    use super::at_bottom;
+
+    #[test]
+    fn follows_only_at_the_bottom() {
+        assert!(at_bottom(0.0, 300.0, 600.0), "short chats always follow");
+        assert!(at_bottom(1400.0, 2000.0, 600.0));
+        assert!(at_bottom(1390.0, 2000.0, 600.0), "a few pixels off still counts");
+        assert!(!at_bottom(900.0, 2000.0, 600.0), "scrolled up to read");
     }
 }
 

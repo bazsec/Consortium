@@ -70,3 +70,20 @@ Method: the whole pipeline run live (`live_full_flow`) on an **existing** Python
 - **A reviewer takes the wheel** when the driver is stuck (#34).
 - **Scoreboard and suggested driver** from each model's track record (#35).
 - **Two drafts** for hard parts, picked by tests and reviewers (#36).
+
+## Eighth audit (2026-12-11): a Node library
+
+**Task:** "parseDuration('1h 30m') → ms and formatDuration(ms) → shortest string, clear errors, node:test tests, README", in an empty git folder. ChatGPT drives, Grok reviews alone (full plan).
+
+**Result:** 250 s. Plan, critique approved, one build (96 s) with `npm test` run by the driver, review approved. Commit subject: "Add exact duration parsing and whole-unit formatting".
+
+**By hand (31 inputs):** all sensible. Parses `1h 30m`, `2d4h`, `1.5h`, `500ms`, padded input; rejects empty, `h`, `-5m`, `1.5.5h`, `1e3s`, `1w`, `1h 30`, non-strings, each with the offset of the bad term. formatDuration rejects negatives, fractions, NaN, Infinity; `3599999` → `59m 59s 999ms`; round-trips. Debatable: `1H` rejected and `1h1h` accepted (summed). Only 5 tests, though they cover the cases.
+
+**Good:** the driver noticed that "shortest" contradicts the example (`1.5h` is shorter than `1h 30m`), said how it read it in the plan, and the reviewer could see that. Claude Code would usually do the same in one go; Codex usually just picks one.
+
+**Gap:** Grok's review was a bare `[APPROVE]`: no promise checklist, no RUN, no edge cases, though the plan was full size and it was asked to try to break it. The app accepts that as an approval. In Claude Code or Codex there's no second opinion at all, so a rubber stamp isn't worse than them, but it wastes the one thing Consortium has that they don't. → #51.
+
+**Comparison today:** for a small, well-specified library, the result matches what Claude Code or Codex would make in about the same time (they'd take 1–3 minutes). The edge is only real when reviewers actually check; #49 and #51 push on that.
+
+**Multi-model ideas:** (#52) when the driver states an interpretation of an ambiguous request in its plan, reviewers are asked whether they'd read it the same way; if they differ, Brett gets one question before building.
+

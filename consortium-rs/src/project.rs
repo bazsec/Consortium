@@ -110,13 +110,68 @@ fn file_header(line: &str) -> Option<(String, bool)> {
 /// Splits a reply into its prose and its complete file blocks. A block whose
 /// closing fence never came (the reply was cut off) is left out.
 pub fn parse_files(raw: &str) -> (String, Vec<FileBlock>, Vec<String>) {
+    parse_files_with(raw, false)
+}
+
+/// For a reply that's meant to write files (a build or fix): also takes code
+/// blocks headed by a bare file name (`**src/main.rs**`, `### game.gd`,
+/// `` `main.rs`: ``) or naming the file after the language (```rust src/main.rs).
+pub fn parse_files_writing(raw: &str) -> (String, Vec<FileBlock>, Vec<String>) {
+    parse_files_with(raw, true)
+}
+
+/// A line that is only a file path, as models often head code blocks.
+fn loose_header(line: &str) -> Option<String> {
+    let t = line.trim().trim_start_matches(['#', '*', '-', ' ', '>']).trim();
+    let t = t.trim_end_matches(':').trim_matches(['*', '`', '"', ' ']).trim_end_matches(':');
+    let t = t.strip_prefix("File ").or_else(|| t.strip_prefix("file ")).unwrap_or(t).trim_matches(['*', '`', ' ']);
+    looks_like_path(t).then(|| t.to_string())
+}
+
+fn looks_like_path(t: &str) -> bool {
+    let Some((stem, ext)) = t.rsplit_once('.') else { return false };
+    !t.is_empty()
+        && t.len() < 120
+        && !t.contains(' ')
+        && !t.contains("://")
+        && !t.starts_with('.')
+        && !stem.is_empty()
+        && (1..=6).contains(&ext.len())
+        && ext.chars().all(|c| c.is_ascii_alphanumeric())
+        && t.chars().all(|c| c.is_alphanumeric() || "/._-".contains(c))
+}
+
+fn parse_files_with(raw: &str, loose: bool) -> (String, Vec<FileBlock>, Vec<String>) {
     let lines: Vec<&str> = raw.lines().collect();
     let mut prose = Vec::new();
     let mut files = Vec::new();
     let mut cut = Vec::new();
     let mut i = 0;
     while i < lines.len() {
-        let Some((path, edit)) = file_header(lines[i]) else {
+        // ```rust src/main.rs: the path rides on the fence itself.
+        if loose
+            && lines[i].trim_start().starts_with("```")
+            && let Some(path) = lines[i].trim().trim_start_matches('`').split_whitespace().find(|w| looks_like_path(w))
+                .or_else(|| lines[i].trim().trim_start_matches('`').split_once(':').map(|(_, p)| p.trim()).filter(|p| looks_like_path(p)))
+        {
+            let path = path.to_string();
+            let fence = lines[i].trim_start().chars().take_while(|c| *c == '`').count();
+            match (i + 1..lines.len()).find(|&j| { let t = lines[j].trim(); t.len() >= fence && t.chars().all(|c| c == '`') }) {
+                Some(close) => {
+                    let mut contents = lines[i + 1..close].join("\n");
+                    contents.push('\n');
+                    files.push(FileBlock { path, contents, edit: false });
+                    i = close + 1;
+                }
+                None => {
+                    cut.push(path);
+                    break;
+                }
+            }
+            continue;
+        }
+        let header = file_header(lines[i]).or_else(|| if loose { loose_header(lines[i]).map(|p| (p, false)) } else { None });
+        let Some((path, edit)) = header else {
             prose.push(lines[i]);
             i += 1;
             continue;
@@ -156,7 +211,12 @@ pub fn compact_stream(raw: &str) -> String {
     let mut out: Vec<String> = Vec::new();
     let mut i = 0;
     while i < lines.len() {
-        let Some((path, edit)) = file_header(lines[i]) else {
+        // A fence that names its file (```rust src/main.rs) counts as a header on itself.
+        let header = file_header(lines[i]).or_else(|| {
+            let next_is_fence = lines.get(i + 1).is_some_and(|l| l.trim_start().starts_with("```"));
+            if next_is_fence { loose_header(lines[i]).map(|p| (p, false)) } else { None }
+        });
+        let Some((path, edit)) = header else {
             out.push(lines[i].to_string());
             i += 1;
             continue;
@@ -913,9 +973,36 @@ fn is_text_file(rel: &str) -> bool {
 }
 
 /// Runs a lookup: a short label for the chat, and the result for the model.
+/// A path a model gave, relative to the project. Models often start it with
+/// the project's own name ("mygame/src/main.rs") or give it in full; both mean
+/// the project itself, unless a folder of that name really is inside it.
+fn project_rel(root: &Path, given: &str) -> String {
+    let mut p = given.trim().trim_matches(['`', '"', '\'']).to_string();
+    for base in [Some(root.to_path_buf()), root.canonicalize().ok()].into_iter().flatten() {
+        let base = base.to_string_lossy().trim_end_matches('/').to_string();
+        if let Some(rest) = p.strip_prefix(&base) {
+            p = rest.trim_start_matches('/').to_string();
+            break;
+        }
+    }
+    let p = p.trim_start_matches("./").trim_end_matches('/').to_string();
+    let p = if p == "." || p == "~" || p == "/" { String::new() } else { p };
+    let name = root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    if !name.is_empty() && !root.join(&name).exists() {
+        if p == name {
+            return String::new();
+        }
+        if let Some(rest) = p.strip_prefix(&format!("{name}/")) {
+            return rest.to_string();
+        }
+    }
+    p
+}
+
 pub fn run_lookup(root: &Path, lookup: &Lookup) -> (String, String) {
     match lookup {
-        Lookup::Read(rel) => {
+        Lookup::Read(given) => {
+            let rel = &project_rel(root, given);
             let label = format!("Read {rel}");
             let Some(path) = safe_rel(rel) else { return (label, format!("READ {rel}: not a path inside the project.")) };
             // A symlink must not lead out of the project.
@@ -969,13 +1056,25 @@ pub fn run_lookup(root: &Path, lookup: &Lookup) -> (String, String) {
             (label, format!("SEARCH \"{needle}\":\n{body}"))
         }
         Lookup::List(dir) => {
-            let dir = dir.trim().trim_start_matches("./").trim_end_matches('/').to_string();
+            let dir = project_rel(root, dir);
             let label = if dir.is_empty() || dir == "." { "Listed the project".to_string() } else { format!("Listed {dir}/") };
             let files: Vec<String> = list_files(root)
                 .into_iter()
                 .filter(|f| dir.is_empty() || dir == "." || f.starts_with(&format!("{dir}/")))
                 .collect();
-            let body = if files.is_empty() { "nothing there".to_string() } else { files.join("\n") };
+            let body = match (files.is_empty(), dir.is_empty()) {
+                (false, _) => files.join("\n"),
+                (true, true) => "the project folder is empty".to_string(),
+                // Don't let "nothing in that folder" read as "the project is empty".
+                (true, false) => {
+                    let top: Vec<String> = list_files(root).into_iter().take(40).collect();
+                    if top.is_empty() {
+                        "nothing there; the project folder is empty".to_string()
+                    } else {
+                        format!("no folder `{dir}/` in the project. The project's files (paths are relative to it):\n{}", top.join("\n"))
+                    }
+                }
+            };
             (label, format!("LIST {}:\n{body}", if dir.is_empty() { "." } else { &dir }))
         }
         Lookup::Run(cmd) => (format!("Ran `{cmd}`"), String::new()),
@@ -988,6 +1087,59 @@ pub fn run_lookup(root: &Path, lookup: &Lookup) -> (String, String) {
 
 /// The command that checks this project works (tests, a build), if one is
 /// obvious from its files.
+/// Godot's command-line binary: on the PATH, or inside the newest Godot app.
+/// Looked up once.
+pub fn godot_binary() -> Option<String> {
+    static FOUND: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    FOUND.get_or_init(find_godot).clone()
+}
+
+fn find_godot() -> Option<String> {
+    for name in ["godot", "godot4"] {
+        if let Ok(out) = std::process::Command::new("which").arg(name).output()
+            && out.status.success()
+        {
+            let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !path.is_empty() {
+                return Some(path);
+            }
+        }
+    }
+    let mut apps: Vec<std::path::PathBuf> = std::fs::read_dir("/Applications")
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("Godot") && n.to_string_lossy().ends_with(".app")))
+        .map(|p| p.join("Contents/MacOS/Godot"))
+        .filter(|p| p.exists())
+        .collect();
+    // The newest version first (plain "Godot.app" is usually the latest download).
+    apps.sort_by_key(|p| std::cmp::Reverse(godot_version(p)));
+    apps.first().map(|p| p.to_string_lossy().into_owned())
+}
+
+fn godot_version(bin: &Path) -> Vec<u32> {
+    std::process::Command::new(bin)
+        .arg("--version")
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).lines().last().unwrap_or("").split('.').map_while(|p| p.parse().ok()).collect())
+        .unwrap_or_default()
+}
+
+/// Loads a Godot project once. Godot exits 0 even when scripts fail to
+/// parse, so the command fails if it printed an error.
+pub fn godot_check(bin: &str) -> String {
+    format!(
+        "out=$({} --headless --path . --quit 2>&1); echo \"$out\"; ! echo \"$out\" | grep -qE 'SCRIPT ERROR|Parse Error|^ERROR:'",
+        shell_quote(bin)
+    )
+}
+
+fn shell_quote(s: &str) -> String {
+    if s.chars().all(|c| c.is_alphanumeric() || "/._-".contains(c)) { s.to_string() } else { format!("'{}'", s.replace('\'', "'\\''")) }
+}
+
 pub fn detect_check(root: &Path) -> Option<String> {
     let has = |name: &str| root.join(name).exists();
     if has("Cargo.toml") {
@@ -1016,7 +1168,8 @@ pub fn detect_check(root: &Path) -> Option<String> {
         return Some("python3 -m unittest".into());
     }
     if has("project.godot") {
-        return Some("godot --headless --quit".into());
+        // Loads the project and its scripts once, printing any script errors.
+        return godot_binary().map(|b| godot_check(&b));
     }
     // Node's built-in test runner.
     let js_tests = files.iter().any(|f| {
@@ -1609,6 +1762,21 @@ mod tests {
     }
 
     #[test]
+    fn loosely_labelled_files() {
+        let reply = "Here's the game.\n\n**src/main.rs**\n```rust\nfn main() {}\n```\n\n### `player.gd`:\n```gdscript\nextends Node2D\n```\n\n```toml Cargo.toml\n[package]\n```\n\nRun it with cargo run.\n\n```bash\ncargo run\n```";
+        let (prose, files, cut) = parse_files_writing(reply);
+        let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(paths, ["src/main.rs", "player.gd", "Cargo.toml"]);
+        assert_eq!(files[0].contents, "fn main() {}\n");
+        assert!(cut.is_empty() && prose.contains("cargo run") && !prose.contains("fn main"));
+        // Reviews and plans stay strict: a quoted snippet is never saved over a file.
+        assert!(parse_files(reply).1.is_empty());
+        // Plain prose with a file name isn't a header unless code follows.
+        assert!(parse_files_writing("I changed main.rs.\n\nNothing else.").1.is_empty());
+        assert!(compact_stream("**src/main.rs**\n```rust\nfn main() {}\n").contains("Writing `src/main.rs`"));
+    }
+
+    #[test]
     fn focused_snapshots() {
         let root = std::env::temp_dir().join(format!("consortium-snap-{}", crate::data::new_id()));
         std::fs::create_dir_all(root.join("src")).unwrap();
@@ -1838,6 +2006,14 @@ mod tests {
         assert!(run_lookup(&root, &Lookup::Read("../x".into())).1.contains("not a path"));
         assert!(run_lookup(&root, &Lookup::Search("RETURN 2".into())).1.contains("g.js:3:"));
         assert!(run_lookup(&root, &Lookup::List("a".into())).1.contains("a/b.txt"));
+        // The project's own name, or its full path, means the project itself.
+        let name = root.file_name().unwrap().to_string_lossy().to_string();
+        for given in [name.clone(), format!("{name}/"), root.to_string_lossy().to_string(), "./".into()] {
+            assert!(run_lookup(&root, &Lookup::List(given.clone())).1.contains("a/b.txt"), "{given}");
+        }
+        assert!(run_lookup(&root, &Lookup::Read(format!("{name}/a/b.txt"))).1.starts_with("READ a/b.txt:\n"));
+        // A missing folder shows what is there instead of "nothing".
+        assert!(run_lookup(&root, &Lookup::List("src".into())).1.contains("no folder `src/`") );
         // Undo: two steps, then roll back to before the first.
         std::fs::write(root.join("u.txt"), "original").unwrap();
         let (_, _, first) = write_files_tracked(&root, &[block("u.txt", "step one"), block("new.txt", "made")]);

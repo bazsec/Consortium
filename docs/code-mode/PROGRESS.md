@@ -5,6 +5,16 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — Brett's four points, and #51
+**From Brett:** code ends up in the chat box; games keep coming out as web pages; DeepSeek says the folder is empty when it isn't; the chat jumps to the bottom while he reads.
+- **Code in the chat:** the parser only took exact `FILE:`/`EDIT:` headers, so code under `**src/main.rs**`, `### game.gd`, `` `main.rs`: `` or ```` ```rust src/main.rs ```` stayed in the chat as text and wasn't saved. Builds and fixes now accept those too (reviews and plans stay strict, so a quoted snippet is never saved). Couldn't see Brett's chat (it isn't saved on disk), so this is the likeliest cause, not a confirmed one.
+- **Stack:** the prompts never mentioned stacks. Now: pick what fits and say why; games in Rust (macroquad / Bevy) or Godot 4 + GDScript; HTML only when a browser is asked for. Godot is found in /Applications (4.7 here) and its check now really fails on script errors (Godot exits 0 even when a script doesn't parse; the check greps for errors). Live: "dodge asteroids" → Rust + macroquad; "platformer with three levels and menus" → Godot + GDScript.
+- **DeepSeek "empty folder":** in a live test with lookups answered, DeepSeek V4.1 Flash listed the files correctly. Found a real bug that gives exactly that answer: `LIST: <project name>` or the full path looked for a subfolder of that name and returned "nothing there". Both now mean the project itself (for READ too), and a LIST of a missing folder shows the project's files instead of "nothing".
+- **Scrolling:** the list was bottom-anchored and many steps snapped to the end. Now it only follows new replies while you're at the bottom; scrolling back down resumes; sending or opening a chat goes to the bottom.
+- **#51 rubber stamps:** a planned build's bare approval (no checklist, nothing run or read) gets one push with RUN examples; a second one is labelled "Approved without running or reading anything". Live, Grok on the audit-8 library, 8 runs: 7 ran checks and ticked 4 promises unprompted; 1 stamped, then stalled announcing, which led to adding "nothing runs unless the line is in your reply" and a RUN example to both reminders (the 4 runs after that all checked).
+- Tested: 45 pass (loose headers, at-bottom rule, lookup paths, bare approvals); app launches. The new scrolling hasn't been seen on screen.
+- Next: #52 ambiguities, then #54 a Run button for native games.
+
 ### 2026-12-11 — #12 Stop halts everything, cleanly
 - Found: Stop mid-build kept "whatever was written so far" by finishing the reply normally, so FILE blocks completed before Stop were saved (a half-done step on disk) and RUN/READ lines in it were still run.
 - Now, while Stop finishes the replies it cut short, nothing is written and no lookups or commands run. The reply keeps its prose and says "Stopped before saving, so nothing from this reply was written (index.html, app.js)". Commands, plays, screenshots, queued turns and permission prompts were already cancelled; notes go back to the composer.

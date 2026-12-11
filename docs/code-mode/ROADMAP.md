@@ -27,6 +27,10 @@ Status: todo / doing / done. Each item has a one-line test for "done".
 | 9 | The models keep PLAN.md and TODO.md in the user's project | done (#31 notes) | After a build, the project's TODO.md reflects what's done and what's next |
 | 10 | Git integration: commit per milestone, diff since last commit | done (commit; diff since commit is #48) | A milestone ends with a commit the human approved |
 | 11 | Context management for large projects (relevant files, summaries) | done | A 200-file project builds without hitting token limits |
+| 51 | Rubber-stamp approvals: a full review can approve with no checklist and nothing run or read (eighth audit) | done | A bare approval of a planned build gets one push to check; a second bare one is marked unchecked |
+| 53 | A driver's code in a format the parser misses stays in the chat and isn't saved (Brett: "writing all of the code in the chat box") | partly (loose headers accepted in builds; need Brett's chat to confirm the cause) |
+| 54 | Run a native game from the app: a "Run" button that opens the Godot or Rust game window | todo | One click runs `cargo run` or Godot on the project and shows its output |
+| 52 | Ambiguities the driver resolves alone (eighth audit: "shortest" vs the example) | todo | When the plan states an interpretation, reviewers say if they'd read it differently; a split asks Brett one question |
 | 12 | Live "what the agent is doing now" status and a Stop that halts everything | done | Stop mid-build leaves no half-written files and no running commands |
 | 13 | Long tasks: milestone after milestone with pause/steer/approve | todo | "Keep building" runs until NEXT: nothing, pausing for approval between milestones |
 | 14 | Robustness: provider failure, cut-off replies, rate limits, driver switch | todo | Killing the network mid-build recovers with a clear retry |

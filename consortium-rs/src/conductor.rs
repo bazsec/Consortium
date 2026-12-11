@@ -131,6 +131,7 @@ fn code_system_prompt(chat: &Chat, me: &Participant, user_name: &str, user_bio: 
          Never put a name prefix on your own reply. Use Markdown.",
         me = me.name,
     );
+    prompt.push_str(&stack_note());
     match &chat.project.folder {
         Some(folder) => {
             prompt.push_str(&format!("\n\nThe project folder is \"{}\".", crate::project::name(folder)));
@@ -208,6 +209,25 @@ the new lines\n\
 ````\n\n\
 Prefer edits for small changes to big files. Use a fence of four backticks for a file that itself contains \
 triple backticks. If an earlier edit was reported as not applied, redo it against the current file.";
+
+/// How to choose a stack: what fits, not the web by default; games in Rust or Godot.
+fn stack_note() -> String {
+    let godot = match crate::project::godot_binary() {
+        Some(bin) => format!(
+            " Godot 4 is installed on this Mac. Check a Godot project with `RUN: {}` \
+             (it loads the project and fails on script errors). Write scenes as .tscn text files and scripts as .gd files.",
+            crate::project::godot_check(&bin)
+        ),
+        None => " Godot isn't installed on this Mac, so a Godot project can't be run or checked here; prefer Rust unless the human wants Godot.".into(),
+    };
+    format!(
+        "\n\nChoosing a stack: pick what fits the request best, and say which and why in the plan; don't default \
+         to a web page. For games, choose between Rust (macroquad for small 2D games, Bevy for bigger or 3D ones) and \
+         Godot 4 with GDScript (scene-based games with physics, animation, menus or many levels), whichever fits. Use \
+         HTML and JavaScript only when the human asks for something that runs in a browser.{godot} Rust projects \
+         check with `RUN: cargo build` and `RUN: cargo test`."
+    )
+}
 
 fn with_code(note: String, code: &str) -> String {
     if code.trim().is_empty() {
@@ -853,6 +873,26 @@ pub const VERDICT_NOW: &str = "(App: no more looking. Decide now with what you h
 of: [APPROVE]; or numbered problems, each naming the file and the change; or [BLOCK] then the numbered reasons; or \
 one line `ASK: <question>` for the driver. Nothing else.)";
 
+/// An approval with no plan checklist: on a planned build, combined with
+/// nothing run or read, it's a rubber stamp.
+pub fn bare_approval(text: &str) -> bool {
+    approval(text).is_some() && promises(text).is_empty()
+}
+
+/// Marks an approval as unchecked, on the end away from its verdict so it still counts.
+pub fn label_unchecked(text: &str) -> String {
+    let t = text.trim();
+    let label = "> Approved without running or reading anything.";
+    if t.starts_with(APPROVE) { format!("{t}\n\n{label}") } else { format!("{label}\n\n{t}") }
+}
+
+/// The push a reviewer gets after approving a planned build without checking anything.
+pub const CHECK_FIRST: &str = "(App: you approved without running or reading anything, and without the plan's \
+checklist. Check before you sign off. Nothing runs unless the line is in your reply, so write the lines now, for \
+example:\n\nRUN: npm test\nRUN: node -e \"console.log(require('./index.js').parse('1h 1h'))\"\n\nUse the project's \
+real test command and at least two inputs the plan doesn't mention. You'll see the results, then tick each plan \
+promise with ✓ or ✗ and give your verdict.)";
+
 /// The driver's own browser checks, as reviewers see them.
 pub fn play_evidence(who: &str, reports: &[String]) -> String {
     if reports.is_empty() {
@@ -867,7 +907,7 @@ pub fn play_evidence(who: &str, reports: &[String]) -> String {
 }
 
 /// The reminder for a reply that said it would look but asked for nothing.
-pub const LOOK_NUDGE: &str = "(App: you said you'd look, but your reply asked for nothing, so nothing was looked up. Your reply must contain the request itself, for example a line `READ: ui.js`, or for a web page:\n\nPLAY:\n```js\nclick('#start'); await wait(500); log(text('#status'));\n```\n\nWrite the lines now, or give your answer.)";
+pub const LOOK_NUDGE: &str = "(App: you said you'd look, but your reply asked for nothing, so nothing was looked up. You have no tool of your own: nothing runs unless the line is in your reply. Your reply must contain the request itself, for example a line `RUN: npm test` or `READ: ui.js`, or for a web page:\n\nPLAY:\n```js\nclick('#start'); await wait(500); log(text('#status'));\n```\n\nWrite the lines now, or give your answer.)";
 
 /// A short reply that only says it's about to look something up ("I'll check
 /// the plan first…") but asked for nothing and gave no answer.
@@ -1090,6 +1130,19 @@ mod tests {
         assert_eq!(play_evidence("ChatGPT", &[]), "");
         let e = play_evidence("ChatGPT", &["Script:\n```js\nclick('#a')\n```\nPLAY index.html ->\nLog:\nok".into()]);
         assert!(e.contains("ChatGPT tried the page") && e.contains("click('#a')") && e.contains("Log:\nok"), "{e}");
+    }
+
+    #[test]
+    fn bare_approvals() {
+        assert!(bare_approval("[APPROVE]"));
+        assert!(bare_approval("Looks good.\n\n[APPROVE]"));
+        assert!(!bare_approval("✓ Parses durations — tested 1h 30m\n✓ Formats back\n\n[APPROVE]"));
+        assert!(!bare_approval("1. index.js: reject 1h1h"));
+        // The app's label keeps it an approval, whichever end the verdict is on.
+        for verdict in ["[APPROVE]", "Fine.\n\n[APPROVE]", "[APPROVE] Fine."] {
+            let labelled = label_unchecked(verdict);
+            assert!(approval(&labelled).is_some() && labelled.contains("without running"), "{verdict}");
+        }
     }
 
     #[test]
@@ -1577,6 +1630,15 @@ mod live_build {
                         continue;
                     }
                 }
+                let quick_now = chat.project.quick;
+                if asked.is_empty() && cue == Cue::ReviewCode && !quick_now && looked.is_empty() && bare_approval(&raw)
+                    && !extra.iter().any(|x| x.text == CHECK_FIRST)
+                {
+                    println!("   (bare approval, asked to check first)");
+                    extra.push(Turn { role: Role::Assistant, text: raw, images: vec![] });
+                    extra.push(Turn { role: Role::User, text: CHECK_FIRST.into(), images: vec![] });
+                    continue;
+                }
                 if asked.is_empty() {
                     return (prose, saved, looked);
                 }
@@ -2022,6 +2084,53 @@ mod live_build {
         println!("===== REVIEW\n{t}\n===== promises {:?}\n===== approved {}", promises(&t), approval(&t).is_some());
     }
 
+    /// cargo test live_sees_files -- --ignored --nocapture   (OUT=a project; MATCH=deepseek)
+    /// Asks each matching Together model, in a plan turn and a discussion turn, what's in the folder.
+    #[tokio::test]
+    #[ignore]
+    async fn live_sees_files() {
+        let s = crate::data::Store::open().load_settings();
+        let key = s.key(Provider::Together).to_string();
+        let want = std::env::var("MATCH").unwrap_or_else(|_| "deepseek".into()).to_lowercase();
+        let models = crate::api::list_models(Provider::Together, key.clone()).await.expect("models");
+        let found: Vec<_> = models.iter().filter(|m| m.id.to_lowercase().contains(&want) && m.kind == ModelKind::Chat).collect();
+        println!("matching models: {:?}", found.iter().map(|m| &m.id).collect::<Vec<_>>());
+        let root = std::path::PathBuf::from(std::env::var("OUT").expect("OUT"));
+        let files = crate::project::list_files(&root);
+        let code = crate::project::snapshot(&root);
+        for m in found.iter().take(4) {
+            let me = Participant { provider: Provider::Together, effort: Effort::Low, model_id: m.id.clone(), name: "DeepSeek".into(), kind: ModelKind::Chat, vision: false, enabled: true, color: 0 };
+            let gpt = Participant { provider: Provider::OpenAI, effort: Effort::Low, model_id: "gpt-6.2-astra".into(), name: "ChatGPT".into(), kind: ModelKind::Chat, vision: false, enabled: true, color: 0 };
+            for (cue, as_driver) in [(Cue::Plan, true), (Cue::Reply, false)] {
+                let parts = if as_driver { vec![me.clone(), gpt.clone()] } else { vec![gpt.clone(), me.clone()] };
+                let mut chat = Chat::new(parts);
+                chat.workspace = Workspace::Code;
+                chat.project.folder = Some(root.clone());
+                chat.messages.push(ChatMessage {
+                    id: crate::data::new_id(), author: Author::User, content: "Before anything else: which files are in the project folder right now? One line.".into(),
+                    images: vec![], timestamp: 0, error: false, pending: false, stage: None, files: vec![], looked: vec![], earlier: vec![], shot: None, changes: vec![], undone: false,
+                });
+                let code = if cue == Cue::Plan { code.clone() } else { String::new() };
+                let base = build_request(&chat, &me, "Brett", "", cue, &files, &code);
+                let mut extra: Vec<Turn> = Vec::new();
+                let mut text = String::new();
+                for _ in 0..3 {
+                    let mut req = base.clone();
+                    req.turns.extend(extra.iter().cloned());
+                    let reply = crate::api::complete(Provider::Together, key.clone(), m.id.clone(), req).await;
+                    text = reply.map(|t| final_text(&t)).unwrap_or_else(|e| format!("ERROR {e}"));
+                    let asked = crate::project::parse_lookups(&text);
+                    if asked.is_empty() { break; }
+                    let results: Vec<String> = asked.iter().map(|l| crate::project::run_lookup(&root, l).1).collect();
+                    println!("   (looked up {:?})", asked);
+                    extra.push(Turn { role: Role::Assistant, text: text.clone(), images: vec![] });
+                    extra.push(Turn { role: Role::User, text: format!("(App: results)\n{}", results.join("\n\n")), images: vec![] });
+                }
+                println!("== {} {:?}: {}", m.id, cue, text.chars().take(300).collect::<String>().replace('\n', " "));
+            }
+        }
+    }
+
     /// cargo test live_play_review -- --ignored --nocapture   (OUT=a web project)
     #[tokio::test]
     #[ignore]
@@ -2051,7 +2160,8 @@ mod live_build {
         }
         let base = build_request(&chat, &reviewer, "Brett", "", Cue::ReviewCode, &crate::project::list_files(&root), &code);
         let mut extra: Vec<Turn> = Vec::new();
-        for round in 0..4 {
+        let mut round_looked = 0usize;
+        for round in 0..5 {
             let mut req = base.clone();
             req.turns.extend(extra.iter().cloned());
             req.max_tokens = Some(8000);
@@ -2083,7 +2193,14 @@ mod live_build {
                 extra.push(Turn { role: Role::User, text: VERDICT_NOW.into(), images: vec![] });
                 continue;
             }
+            if asked.is_empty() && bare_approval(&t) && !chat.project.quick && round_looked == 0 && !extra.iter().any(|x| x.text == CHECK_FIRST) {
+                println!("--- BARE APPROVAL, asked to check first");
+                extra.push(Turn { role: Role::Assistant, text: t, images: vec![] });
+                extra.push(Turn { role: Role::User, text: CHECK_FIRST.into(), images: vec![] });
+                continue;
+            }
             if asked.is_empty() { println!("===== REVIEW\n{t}"); break; }
+            round_looked += asked.len();
             let mut results = Vec::new();
             for l in &asked {
                 match l {
