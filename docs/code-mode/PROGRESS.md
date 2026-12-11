@@ -5,6 +5,10 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — v007 released
+- Released **v007** (Run button, code-aware planning, quick path). Universal binary, codesign OK, dmg VALID, version 7. Latest release.
+- Next: #34, a reviewer takes the wheel when the driver is stuck.
+
 ### 2026-12-11 — #33 quick path for small changes
 - The driver starts each plan with `SIZE: small` or `SIZE: large`. Small changes (a few lines, one or two files, no design choices) skip the plan review and go straight to building; the code review still runs, told to look closely but answer briefly. The header says "Quick fix". Small changes only add a PROGRESS note instead of rewriting all the notes.
 - Live: the to-do off-by-one went plan (4 s, sized small) → build with its own 5-case check (19 s) → Grok's code review → done in **39 s**, down from ~145 s. The fix works by hand.
