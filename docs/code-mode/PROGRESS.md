@@ -5,6 +5,10 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — v010 released
+- Released **v010** (roles, mid-step notes, plan promises, PLAY). Universal binary, codesign OK, dmg VALID, version 10.
+- Next: #43.
+
 ### 2026-12-11 — #42 click through the page (and #18)
 - On web projects any model can write `PLAY:` plus a ```js block. The app runs it in headless Chrome on a throwaway copy of the page (in `.consortium/play/`, deleted after; a `<base>` points at the project, so nothing is copied or written back), with helpers click / type / key / wait / text / $ / $$ / log and fast timers. It returns the log, page errors and the page's text afterwards. No OK needed: it only reads the project. Runs before any RUN commands of the same reply; Stop cancels it.
 - `wait()` is awaited automatically: Grok's first script forgot, so its "after the timeout" check ran before the timeout fired.
