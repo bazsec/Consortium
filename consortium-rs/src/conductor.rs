@@ -815,6 +815,11 @@ pub fn answer_request(
     req
 }
 
+/// The last push for a review that keeps announcing instead of deciding.
+pub const VERDICT_NOW: &str = "(App: no more looking. Decide now with what you have. Your reply must be exactly one \
+of: [APPROVE]; or numbered problems, each naming the file and the change; or [BLOCK] then the numbered reasons; or \
+one line `ASK: <question>` for the driver. Nothing else.)";
+
 /// The reminder for a reply that said it would look but asked for nothing.
 pub const LOOK_NUDGE: &str = "(App: you said you'd look, but your reply asked for nothing, so nothing was looked up. Your reply must contain the request itself, for example a line `READ: ui.js`, or for a web page:\n\nPLAY:\n```js\nclick('#start'); await wait(500); log(text('#status'));\n```\n\nWrite the lines now, or give your answer.)";
 
@@ -829,7 +834,7 @@ pub fn only_announces(text: &str) -> bool {
         return false;
     }
     let lower = t.to_lowercase();
-    ["i'll ", "i will ", "let me ", "first, i", "i'm going to ", "i need to "].iter().any(|w| lower.contains(w))
+    ["i'll ", "i will ", "let me ", "first, i", "i'm going to ", "i need to ", "i'm checking", "i am checking", "i'm looking", "i'm reading", "i'm running", "still need"].iter().any(|w| lower.contains(w))
         && ["check", "look", "read", "review", "inspect", "verify", "try", "run", "open", "test"].iter().any(|w| lower.contains(w))
 }
 
@@ -1011,6 +1016,8 @@ mod tests {
     fn announcing_without_asking() {
         assert!(only_announces("I'll check the plan and how mismatch handling is supposed to work before judging the tidy-up."));
         assert!(only_announces("Let me read ui.js first."));
+        assert!(only_announces("Notes aren't in the project, so I'm checking the tidy-up by running the tests and the page."));
+        assert!(only_announces("The notes folder and the tidy itself still need a look before I can judge the change."));
         assert!(!only_announces("[APPROVE]"));
         assert!(!only_announces("1. ui.js: I'll leave the rest, but fix the timer."));
         assert!(!only_announces("The plan looks right to me and covers the request."));
@@ -1966,6 +1973,12 @@ mod live_build {
                 println!("--- NUDGED after: {t}");
                 extra.push(Turn { role: Role::Assistant, text: t, images: vec![] });
                 extra.push(Turn { role: Role::User, text: LOOK_NUDGE.into(), images: vec![] });
+                continue;
+            }
+            if asked.is_empty() && only_announces(&t) && extra.iter().any(|x| x.text == LOOK_NUDGE) && !extra.iter().any(|x| x.text == VERDICT_NOW) {
+                println!("--- PRESSED after: {t}");
+                extra.push(Turn { role: Role::Assistant, text: t, images: vec![] });
+                extra.push(Turn { role: Role::User, text: VERDICT_NOW.into(), images: vec![] });
                 continue;
             }
             if asked.is_empty() { println!("===== REVIEW\n{t}"); break; }

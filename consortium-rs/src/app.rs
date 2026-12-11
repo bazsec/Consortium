@@ -133,6 +133,8 @@ struct Lookups {
     rounds: u8,
     /// Already reminded to write the files it described.
     nudged: bool,
+    /// A review already pressed for a verdict after only announcing.
+    pressed: bool,
 }
 
 /// Commands a reply asked to run, waiting for the human's OK or running.
@@ -1374,7 +1376,7 @@ impl App {
                     r.waiting.insert(id.clone());
                 }
                 if looks_up {
-                    self.lookups.insert(id.clone(), Lookups { cue, turns: Vec::new(), rounds: 0, nudged: false });
+                    self.lookups.insert(id.clone(), Lookups { cue, turns: Vec::new(), rounds: 0, nudged: false, pressed: false });
                 }
                 self.activity.insert(id.clone(), (std::time::Instant::now(), Activity::Thinking));
                 id
@@ -1492,6 +1494,14 @@ impl App {
                     let (rest, idea) = conductor::split_idea(&message.content);
                     message.content = rest;
                     pitched = idea;
+                    // Still no verdict: it doesn't count as problems, nor as an approval.
+                    if conductor::only_announces(&message.content) {
+                        message.content = format!(
+                            "No verdict: this review only said it would look (\u{201c}{}\u{201d}) and never decided, so it doesn't count.",
+                            crate::views::truncate(message.content.trim(), 160)
+                        );
+                        message.error = true;
+                    }
                 }
                 if matches!(message.stage, Some(Stage::Build | Stage::Fix)) {
                     let (prose, files, cut) = project::parse_files(&message.content);
@@ -1659,6 +1669,12 @@ impl App {
                              now as FILE or EDIT blocks, then run the check.)"
                     .to_string();
                 return Some(self.carry_on(&chat_id, message_id, &key, raw, Vec::new(), vec![nudge]));
+            }
+            // A review that still only announces after the reminder: press once for a verdict.
+            if l.nudged && !l.pressed && matches!(l.cue, Cue::Critique | Cue::ReviewCode) && conductor::only_announces(&raw) {
+                self.lookups.get_mut(message_id)?.pressed = true;
+                self.running.remove(message_id);
+                return Some(self.carry_on(&chat_id, message_id, &key, raw, Vec::new(), vec![conductor::VERDICT_NOW.into()]));
             }
             // "I'll check X first" with nothing asked: one reminder to actually ask, or answer.
             if !l.nudged && conductor::only_announces(&raw) {

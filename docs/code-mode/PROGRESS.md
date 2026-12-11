@@ -5,6 +5,13 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — #45 reviews with no verdict
+- A review that only announces ("I'll check the plan…") gets the reminder; if it still only announces, one last push: "no more looking, decide now" with the four allowed answers. If even that gives no verdict, the reply is shown as "No verdict: … doesn't count" and is treated like a failed reply: not problems for the driver, not an approval, not in the scores.
+- The announcement check also catches "I'm checking…", "…still need a look".
+- Live (Grok, ask1 project, twice): after the reminder Grok did look things up both times; in run 2 the push got a real verdict ([APPROVE]; it missed the 900→2500 ms change, a model-quality miss, not a flow one). Run 1 ended "I'm checking…", which the widened check now catches.
+- Tested: 35 pass; app launches.
+- Next: sixth audit (due after #41–#43, #45).
+
 ### 2026-12-11 — #43 reviewers can ask the driver
 - In plan and code reviews, a reviewer can answer with one line, `ASK: <question>`, instead of guessing or telling the driver to "verify" something. The app sends the driver a short side request (same context, no files or lookups, 1–3 sentences) and returns the answer to the reviewer, who then decides. One question per round; shown in the chat as "asked ChatGPT: … — answer".
 - Placement mattered: as a separate note, neither model used it (ChatGPT wrote "verify the 2,500 ms delay"). Written into the review instruction as a fourth way to answer, ChatGPT asked "What was the mismatch timeout before the tidy-up?"; the driver admitted it couldn't vouch for "no behaviour change", and the review asked to restore the old value.
