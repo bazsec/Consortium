@@ -47,7 +47,7 @@ Status: todo / doing / done. Each item has a one-line test for "done".
 | 70 | A review round can run to ~30k characters (thirteenth audit) for a short final answer | todo | Find what it was (ROUNDS=1 logging); cut off a runaway round and press for the verdict |
 | 71 | "Behaviour must not change" is checked only by tests | todo | Differential check: old and new code run on a reviewer's generated inputs; any difference is shown |
 | 60 | A reviewer's IDEA that names a flaw is lost after approval | done | Offer it as a one-click follow-up fix |
-| 56 | Rust games aren't captured for vision reviewers | todo | A macroquad/Bevy window is captured (e.g. screencapture of its window) and shown like Godot's |
+| 56 | Rust games aren't captured for vision reviewers | done (macroquad; Bevy not yet) | A macroquad/Bevy window is captured (e.g. screencapture of its window) and shown like Godot's |
 | 52 | Ambiguities the driver resolves alone (eighth audit: "shortest" vs the example) | done | When the plan states an interpretation, reviewers say if they'd read it differently; a split asks Brett one question |
 | 12 | Live "what the agent is doing now" status and a Stop that halts everything | done | Stop mid-build leaves no half-written files and no running commands |
 | 13 | Long tasks: milestone after milestone with pause/steer/approve | todo | "Keep building" runs until NEXT: nothing, pausing for approval between milestones |

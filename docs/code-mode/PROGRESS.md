@@ -6,6 +6,12 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — #56 Rust games are captured for reviewers that can see
+- macOS can't capture another app's window without Screen Recording permission, so games save their own screen, as Godot does with --write-movie: the stack note asks a macroquad game to check CONSORTIUM_SHOT, and after its 60th frame call `get_screen_data().export_png(path)` and exit. When the code has the hook, the app runs `cargo run` (sandboxed, up to 3 minutes for a compile) with the variable set, and the picture goes to the vision reviewers with a note in the Godot style. The window shows briefly while it runs.
+- Proved by hand on the ninth audit's snake first (clean 624×554 capture), then live: ChatGPT built a new macroquad paddle game, added the hook unprompted beyond the stack note, and the capture shows the title, score, ball and paddle as built. 106 s for the game.
+- Tested: detecting the hook; can_screenshot; live capture through the app's code path; 61 pass; app launches. Bevy games aren't covered yet.
+- Next: #70 runaway review rounds.
+
 ### 2026-12-11 — thirteenth audit (refactor across three files)
 - The plan caught a planted behaviour difference and kept it; Grok's acceptance tests pinned it; minimal refactor, tests pass, behaviour unchanged. 128 s (about 3× a single agent). An unexplained 34k characters across review rounds → #70 (harness now logs per round). Idea: a differential old-vs-new check for refactors → #71.
 - Next: #56 Rust game windows captured for vision reviewers.

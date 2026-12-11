@@ -1381,6 +1381,9 @@ pub fn screenshot_args(page: &Path, out: &Path, profile: &Path) -> Vec<String> {
 /// A screenshot of the project's web page, saved under .consortium/shots/.
 /// None for projects that aren't a page, or with no browser to take it.
 pub async fn screenshot(root: std::path::PathBuf) -> Option<std::path::PathBuf> {
+    if rust_shot_ready(&root) {
+        return rust_screenshot(root).await;
+    }
     if godot_project_dir(&root).is_some() {
         return godot_screenshot(root).await;
     }
@@ -1408,7 +1411,38 @@ pub async fn screenshot(root: std::path::PathBuf) -> Option<std::path::PathBuf> 
 
 /// Whether the app can take a picture of this project for reviewers: a web
 /// page with a browser installed, or a Godot game with Godot installed.
+/// A macroquad game that saves its own screen when CONSORTIUM_SHOT is set.
+pub fn rust_shot_ready(root: &Path) -> bool {
+    let cargo = std::fs::read_to_string(root.join("Cargo.toml")).unwrap_or_default();
+    cargo.contains("macroquad")
+        && list_files(root).iter().filter(|f| f.starts_with("src/") && f.ends_with(".rs")).any(|f| {
+            std::fs::read_to_string(root.join(f)).is_ok_and(|t| t.contains("CONSORTIUM_SHOT"))
+        })
+}
+
+/// Runs the game with CONSORTIUM_SHOT set, so it saves its first second and exits. Built first if
+/// needed, so the time limit allows for a compile. The window shows briefly.
+async fn rust_screenshot(root: std::path::PathBuf) -> Option<std::path::PathBuf> {
+    let root_real = root.canonicalize().ok()?;
+    let shots = root_real.join(".consortium/shots");
+    std::fs::create_dir_all(&shots).ok()?;
+    let out = shots.join(format!("{}.png", backup_stamp("shot")));
+    let run = sandboxed(&root_real, "cargo run --quiet")
+        .current_dir(&root_real)
+        .env("CONSORTIUM_SHOT", &out)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .status();
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(180), run).await;
+    out.is_file().then_some(out)
+}
+
 pub fn can_screenshot(root: &Path) -> bool {
+    if rust_shot_ready(root) {
+        return true;
+    }
     if godot_project_dir(root).is_some() {
         return godot_binary().is_some();
     }
@@ -2088,6 +2122,28 @@ mod tests {
         let kept = std::fs::read_dir(root.join(".consortium/leftovers")).unwrap().next().unwrap().unwrap().path();
         assert!(kept.join("todos.json").exists() && kept.join("out/deep/x.txt").exists());
         assert!(complete_list(&before));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// cargo test live_rust_shot -- --ignored --nocapture   (OUT=a macroquad game with the shot hook)
+    #[tokio::test]
+    #[ignore]
+    async fn live_rust_shot() {
+        let root = std::path::PathBuf::from(std::env::var("OUT").expect("OUT"));
+        assert!(can_screenshot(&root) && rust_shot_ready(&root));
+        let shot = screenshot(root).await.expect("no screenshot");
+        println!("{}", shot.display());
+    }
+
+    #[test]
+    fn rust_games_that_save_a_shot() {
+        let root = std::env::temp_dir().join(format!("consortium-rshot-{}", crate::data::new_id()));
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("Cargo.toml"), "[dependencies]\nmacroquad = \"0.4\"\n").unwrap();
+        std::fs::write(root.join("src/main.rs"), "fn main() {}").unwrap();
+        assert!(!rust_shot_ready(&root));
+        std::fs::write(root.join("src/main.rs"), "// std::env::var(\"CONSORTIUM_SHOT\")").unwrap();
+        assert!(rust_shot_ready(&root) && can_screenshot(&root));
         let _ = std::fs::remove_dir_all(&root);
     }
 

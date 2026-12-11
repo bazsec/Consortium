@@ -1,13 +1,12 @@
-# Plan: #69 Bug fixes come with regression tests
+# Plan: #70 Runaway review rounds
 
 ## Goal
-Each bug fixed gets a test that fails on the old code and passes on the new, even for small changes.
+A review round that runs on (thirteenth audit: ~34k characters for a short final answer) is cut off and pressed for the verdict, instead of costing a minute and thousands of tokens.
 
 ## Approach
-- For a bug report (reports_bug), the build prompt asks for one regression test per cause, in the project's test style, next to the fix.
-- The code review is told to check each fixed bug has a test; the reviewer can prove a missing one with a PROOF as usual.
-- Check "fails on the old code": the app runs the project's check against the files as they were before the build (from the history backup) with only the new test files added. Too heavy for a first cut; instead the reviewer is asked to confirm by reading that the test would have failed.
+- Measure first: run a few planned (not quick) code reviews with ROUNDS=1 and see what the long rounds hold (pasted file contents? repeated text? hidden reasoning leaking?).
+- Then a guard: if a review or critique round passes a size limit (e.g. 12k characters) with no lookup asked and no verdict, the app stops the stream and asks for the verdict now (VERDICT_NOW).
 
 ## Tests
-- Unit: the build and review prompts for a bug report mention regression tests.
-- Live: the paging project: tests added for both bugs.
+- Unit: the runaway check.
+- Live: the refactor project's full flow with ROUNDS=1.

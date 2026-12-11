@@ -234,7 +234,9 @@ fn stack_note() -> String {
          to a web page. For games, choose between Rust (macroquad for small 2D games, Bevy for bigger or 3D ones) and \
          Godot 4 with GDScript (scene-based games with physics, animation, menus or many levels), whichever fits. Use \
          HTML and JavaScript only when the human asks for something that runs in a browser.{godot} Rust projects \
-         check with `RUN: cargo build` and `RUN: cargo test`."
+         check with `RUN: cargo build` and `RUN: cargo test`. A macroquad game also supports a screenshot for the \
+         reviewers: when the CONSORTIUM_SHOT environment variable is set, after drawing its 60th frame (before \
+         `next_frame().await`) it calls `get_screen_data().export_png(&path)` with that path and exits."
     )
 }
 
@@ -1092,7 +1094,12 @@ one line `ASK: <question>` for the driver. Nothing else.)";
 
 /// What the app says with the picture it attaches for vision reviewers.
 pub fn shot_note(root: &std::path::Path) -> &'static str {
-    if crate::project::godot_project_dir(root).is_some() {
+    if crate::project::rust_shot_ready(root) {
+        "\n\n(App: attached is the game's window about one second after it starts, saved by the game itself. Check \
+         it with your own eyes: does the first screen look right and show what was asked? Anything broken, missing, \
+         overlapping, off-screen or unreadable is a problem to raise. Only this first moment is captured; don't \
+         assume anything about later screens from it.)"
+    } else if crate::project::godot_project_dir(root).is_some() {
         "\n\n(App: attached is the game's window about 1.5 seconds after it starts, captured from Godot. Check it with \
          your own eyes: does the first screen look right and show what was asked? Anything broken, missing, \
          overlapping, off-screen or unreadable is a problem to raise. Only this first moment is captured; don't \
