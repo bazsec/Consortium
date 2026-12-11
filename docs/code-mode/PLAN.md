@@ -1,17 +1,17 @@
-# Plan: #26 Keep every round of a reply visible
+# Plan: #29 Run what was built
 
 ## Goal
-When a reply looks things up and carries on, the text it wrote before the lookup stays visible instead of being replaced by the last round.
+One click runs the project: a web page opens in the browser; anything else starts in the Terminal tab.
 
 ## Approach
-- When a round ends in lookups, keep its prose (with the lookup lines removed) and start the next round below it, separated by a thin "looked at …" line.
-- Long earlier rounds are shown collapsed to their first lines, with "Show more".
-- The model's history still gets only the final text, so prompts don't grow.
+- `detect_run(root)`: package.json with `dev`/`start` → `npm run dev`/`npm start`; index.html → open it in the default browser; Cargo.toml → `cargo run`; main.py → `python3 main.py`; project.godot → `godot --path .`.
+- A ▶ Run button in the project panel header, with a tooltip naming what it runs.
+- Commands run like model commands (process group, streamed to the Terminal tab) but are started by the human, so there's no permission card. Running again stops the previous run first; Stop ends it.
 
 ## Files
-- `consortium-rs/src/data.rs` — `ChatMessage.earlier: Vec<String>`.
-- `consortium-rs/src/app.rs` — save the round's prose in `carry_on`.
-- `consortium-rs/src/views/chat.rs` — show it.
+- `consortium-rs/src/project.rs` — `detect_run`, `RunTarget{Open(path), Command(cmd)}`.
+- `consortium-rs/src/app.rs` — `Message::RunProject`, its handle.
+- `consortium-rs/src/views/project.rs` — the button.
 
 ## Tests
-- Unit: lookup lines are removed from the saved prose.
+- Unit: detection for each project type.

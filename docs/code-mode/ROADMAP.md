@@ -45,10 +45,10 @@ Status: todo / doing / done. Each item has a one-line test for "done".
 
 | # | Item | Status | Done when |
 |---|------|--------|-----------|
-| 26 | A reply that looks things up across several rounds only shows its last round's text; earlier explanation disappears | doing | All rounds' prose stays visible (earlier rounds collapsed) |
+| 26 | A reply that looks things up across several rounds only shows its last round's text; earlier explanation disappears | done | All rounds' prose stays visible (earlier rounds collapsed) |
 | 27 | Code review can take 2+ minutes with only a typing indicator | done | Each pending reply shows elapsed time and what it's doing (thinking / reading X / running Y) |
 | 28 | `node:test` projects weren't detected, so the check fell back to a syntax check | done | Projects with *.test.js run `node --test` |
-| 29 | The built game can't be opened from the app | todo | A "Run" / "Open in browser" button for the project (index.html, npm start, cargo run) |
+| 29 | The built game can't be opened from the app | doing | A "Run" / "Open in browser" button for the project (index.html, npm start, cargo run) |
 
 ## P2
 

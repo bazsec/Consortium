@@ -5,6 +5,13 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — #26 earlier rounds stay visible
+- When a reply looks something up and carries on, what it said before (minus file blocks and lookup lines) now stays above its latest text, in a muted column, folded to ~280 characters with "Show more". Models still only see the final text.
+- Decision logged: Gemini stays off (Brett, 2026-12-11).
+- Tested: unit test for removing lookup lines (code fences kept). Builds; 20 tests pass. Pushed as cddbfc8.
+- Not yet checked on screen.
+- Next: #29, a Run button for the project.
+
 ### 2026-12-11 — v005 released
 - Brett OK'd committing, pushing and releasing on my own judgment.
 - Released **v005** (commit 0685a8f): universal binary, codesign OK, dmg VALID, version 5. It's the latest release, so the in-app updater will offer it.
