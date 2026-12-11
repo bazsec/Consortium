@@ -463,6 +463,10 @@ fn message_view<'a>(app: &'a App, chat: &'a Chat, m: &'a ChatMessage, p: Pal) ->
                         .padding([1, 7])
                         .style(style::badge(Color { a: 0.16, ..tint }, tint)),
                 );
+                // How long this step took.
+                if let Some(ms) = m.took_ms.filter(|_| !m.pending) {
+                    meta = meta.push(text(crate::data::short_duration(ms)).size(11.5).color(p.faint));
+                }
             }
             meta = meta.push(text(truncate(model_id, 48)).size(11.5).color(p.faint)).push(space::horizontal());
             if !m.pending && !m.error && !m.content.is_empty() {

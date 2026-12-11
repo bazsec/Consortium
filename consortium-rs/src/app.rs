@@ -1013,7 +1013,7 @@ impl App {
             earlier: Vec::new(),
             shot: None,
             changes: Vec::new(),
-            undone: false,
+            undone: false, took_ms: None,
         });
         let responders: Vec<(String, ModelKind)> = conductor::responders(chat, &text)
             .into_iter()
@@ -1358,7 +1358,7 @@ impl App {
             earlier: Vec::new(),
             shot: None,
             changes: Vec::new(),
-            undone: false,
+            undone: false, took_ms: None,
         });
         Some(id)
     }
@@ -1585,6 +1585,9 @@ impl App {
             .is_none_or(|c| c.project.quick || c.project.folder.is_none());
         let Some((chat_id, message)) = self.find_message(message_id) else { return Task::none() };
         message.pending = false;
+        if message.timestamp > 0 && message.author != Author::User {
+            message.took_ms = Some((data::now() - message.timestamp).max(0) as u64);
+        }
         let remove = match error {
             Some(e) => {
                 message.error = true;
@@ -2669,7 +2672,7 @@ impl App {
             earlier: Vec::new(),
             shot: None,
             changes: Vec::new(),
-            undone: false,
+            undone: false, took_ms: None,
                 });
                 self.save_chat(&id);
                 Task::batch([self.scroll_end(), self.begin_step(&id, Step::Settling)])
@@ -2963,7 +2966,7 @@ impl App {
                     earlier: Vec::new(),
                     shot: None,
                     changes: Vec::new(),
-                    undone: false,
+                    undone: false, took_ms: None,
                 });
                 self.save_chat(&id);
                 self.refresh_files();
@@ -3740,7 +3743,7 @@ fn user_note(text: String) -> ChatMessage {
         earlier: Vec::new(),
         shot: None,
         changes: Vec::new(),
-        undone: false,
+        undone: false, took_ms: None,
     }
 }
 

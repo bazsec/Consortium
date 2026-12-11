@@ -608,6 +608,19 @@ pub struct ChatMessage {
     /// Its file changes were rolled back.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub undone: bool,
+    /// How long the reply took, from its start to its end (milliseconds).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub took_ms: Option<u64>,
+}
+
+/// A step's length for the chat: "8s", "2m 10s", "1h 4m".
+pub fn short_duration(ms: u64) -> String {
+    let s = (ms + 500) / 1000;
+    match s {
+        0..60 => format!("{s}s"),
+        60..3600 => format!("{}m {:02}s", s / 60, s % 60),
+        _ => format!("{}h {}m", s / 3600, s % 3600 / 60),
+    }
 }
 
 /// One file a reply changed, and how to put it back.
@@ -1142,5 +1155,18 @@ mod name_tests {
             let (f, var) = simple_name(Provider::Together, id, m["display_name"].as_str());
             println!("{t:5} {:<26} {id}", format!("{f} {var}"));
         }
+    }
+}
+
+#[cfg(test)]
+mod durations {
+    use super::short_duration;
+
+    #[test]
+    fn formats_step_lengths() {
+        assert_eq!(short_duration(400), "0s");
+        assert_eq!(short_duration(8_200), "8s");
+        assert_eq!(short_duration(130_000), "2m 10s");
+        assert_eq!(short_duration(3_840_000), "1h 4m");
     }
 }

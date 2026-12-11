@@ -6,6 +6,11 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — #37 time per step
+- Each model reply now records how long it took, from its start to its end, including its lookups and commands, and shows it after the step badge ("Review · 1m 42s"). Saved with the chat, so slow steps can be found later (#61). Cost per step isn't done: it needs token counts from each provider.
+- Tested: duration format (8s, 2m 10s, 1h 4m); 52 pass; app launches. Not seen on screen yet.
+- Next: #61 speed: measure the tenth audit's steps and cut the biggest wait.
+
 ### 2026-12-11 — tenth audit (changing the Godot game)
 - Double jump and per-level best times added to the platformer in 663 s; Grok caught two real input bugs, fixed with tests; the DECISIONS fill worked in the flow (3 entries). Gaps: speed (#61, with #37 moved up) and tests writing to Godot's user data folder (#62). Idea: reviewers prove bugs with failing tests (#63). Couldn't use the real app: computer use needs a one-time setup on the Mac (under Waiting on Brett).
 - Next: #37 time per step, the start of #61.
