@@ -251,6 +251,33 @@ pub fn commit_paths(root: &Path, paths: &[String], message: &str) -> Result<Stri
     Ok(git(root, &["rev-parse", "--short", "HEAD"])?.trim().to_string())
 }
 
+/// Whether the folder sits anywhere inside a git work tree (its own or a parent's).
+pub fn in_git_tree(root: &Path) -> bool {
+    git(root, &["rev-parse", "--is-inside-work-tree"]).is_ok_and(|s| s.trim() == "true")
+}
+
+/// Starts a git repository in a folder that isn't in one yet.
+pub fn git_init(root: &Path) -> Result<(), String> {
+    if in_git_tree(root) {
+        return Err("the folder is already inside a git repository".into());
+    }
+    git(root, &["init", "-q"]).map(|_| ())
+}
+
+/// Files changed since the last commit (relative paths), for a repo project.
+pub fn changed_since_commit(root: &Path) -> Vec<String> {
+    git(root, &["status", "--porcelain", "--untracked-files=all"])
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| {
+            let path = l.get(3..)?.trim();
+            // "old -> new" for renames: the new name.
+            let path = path.rsplit(" -> ").next()?.trim_matches('"');
+            (!path.starts_with(".consortium/")).then(|| path.to_string())
+        })
+        .collect()
+}
+
 /// The latest commits: (short id, subject, how long ago).
 pub fn git_log(root: &Path, n: usize) -> Vec<(String, String, String)> {
     let count = format!("-{n}");
@@ -1518,9 +1545,15 @@ mod tests {
         let log = git_log(&root, 5);
         assert_eq!(log.len(), 1);
         assert_eq!(log[0].1, "Add a");
-        // A subfolder of another repo isn't its own repo.
+        // A subfolder of another repo isn't its own repo, and won't get one.
         std::fs::create_dir_all(root.join("sub")).unwrap();
         assert!(!is_git_repo(&root.join("sub")));
+        assert!(git_init(&root.join("sub")).is_err());
+        assert_eq!(changed_since_commit(&root), vec!["mine.txt".to_string()]);
+        std::fs::write(root.join("a.txt"), "changed").unwrap();
+        let mut changed = changed_since_commit(&root);
+        changed.sort();
+        assert_eq!(changed, vec!["a.txt".to_string(), "mine.txt".to_string()]);
         let _ = std::fs::remove_dir_all(&root);
     }
 

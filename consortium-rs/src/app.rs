@@ -137,6 +137,18 @@ struct Lookups {
     pressed: bool,
 }
 
+/// How the open project relates to git.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GitState {
+    /// The folder is a repository's top.
+    Repo,
+    /// Not in any repository: it can start one.
+    Untracked,
+    /// No folder, or inside another repository.
+    #[default]
+    Other,
+}
+
 /// An approved build's files, ready to commit in the project's git repo.
 #[derive(Debug, Clone)]
 pub struct CommitOffer {
@@ -333,6 +345,10 @@ pub struct App {
     pub files: Vec<String>,
     /// The project's latest git commits (short id, subject, when), if it's a repo.
     pub commits: Vec<(String, String, String)>,
+    /// Files changed since the last commit.
+    pub changed: Vec<String>,
+    /// Whether the project folder uses git.
+    pub git: GitState,
     files_for: Option<PathBuf>,
     pub panel_tab: PanelTab,
     pub updater: Updater,
@@ -403,6 +419,8 @@ pub enum Message {
     Idea(usize, IdeaAction),
     /// A screenshot of the built page is ready (or couldn't be taken): review the code.
     Shot { chat_id: String, message_id: String, path: Option<std::path::PathBuf> },
+    /// Start a git repository in the project folder.
+    TrackWithGit,
     /// Commit the approved build's files to git.
     Commit,
     /// Leave the approved build uncommitted.
@@ -519,6 +537,8 @@ impl App {
             terminal: HashMap::new(),
             files: Vec::new(),
             commits: Vec::new(),
+            changed: Vec::new(),
+            git: GitState::Other,
             files_for: None,
             panel_tab: PanelTab::default(),
             updater: Updater::Idle,
@@ -595,12 +615,23 @@ impl App {
 
     fn refresh_files(&mut self) {
         self.files = self.files_for.as_deref().map(project::list_files).unwrap_or_default();
+        if self.git == GitState::Repo
+            && let Some(f) = self.files_for.as_deref()
+        {
+            self.changed = project::changed_since_commit(f);
+        }
     }
 
     fn refresh_commits(&mut self) {
-        self.commits = match self.files_for.as_deref() {
-            Some(f) if project::is_git_repo(f) => project::git_log(f, 5),
-            _ => Vec::new(),
+        let folder = self.files_for.as_deref();
+        self.git = match folder {
+            Some(f) if project::is_git_repo(f) => GitState::Repo,
+            Some(f) if !project::in_git_tree(f) => GitState::Untracked,
+            _ => GitState::Other,
+        };
+        (self.commits, self.changed) = match (folder, &self.git) {
+            (Some(f), GitState::Repo) => (project::git_log(f, 5), project::changed_since_commit(f)),
+            _ => (Vec::new(), Vec::new()),
         };
     }
 
@@ -2454,6 +2485,11 @@ impl App {
             ),
             Message::FolderPicked(folder) => {
                 let (Some(folder), Some(id)) = (folder, self.current.clone()) else { return Task::none() };
+                // A new, empty project starts with version history.
+                let empty = std::fs::read_dir(&folder).map(|mut d| d.next().is_none()).unwrap_or(false);
+                if empty {
+                    let _ = project::git_init(&folder);
+                }
                 if let Some(c) = self.chat_mut(&id) {
                     c.project.folder = Some(folder);
                 }
@@ -2573,6 +2609,16 @@ impl App {
                         self.notify(format!("Committed {hash}: {}", crate::views::truncate(&offer.message, 60)))
                     }
                     Err(e) => self.notify(format!("Couldn't commit: {e}")),
+                }
+            }
+            Message::TrackWithGit => {
+                let Some(folder) = self.files_for.clone() else { return Task::none() };
+                match project::git_init(&folder) {
+                    Ok(()) => {
+                        self.refresh_commits();
+                        self.notify("Changes in this project are now tracked with git.")
+                    }
+                    Err(e) => self.notify(format!("Couldn't start git: {e}")),
                 }
             }
             Message::SkipCommit => {

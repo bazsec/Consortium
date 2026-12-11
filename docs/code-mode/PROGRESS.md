@@ -5,6 +5,12 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — #48 git for new projects
+- Picking an **empty** folder for a Code mode project starts a git repository there (a new project has nothing to lose). An existing folder that isn't in any repository gets a "Track changes with git" button in the Files tab; a folder inside someone else's repository is left alone.
+- In a git project the Files tab marks files changed since the last commit with a dot, and says "no commits yet" until the first one.
+- Tested in real temporary repos: init refuses inside another repo; the changed list follows edits and new files, and skips `.consortium/`. 39 pass; app launches. Not seen on screen.
+- Next: seventh audit (due: #46, #47, #19, #10, #48 since the last).
+
 ### 2026-12-11 — #10 commit approved builds
 - When reviewers approve a build in a project that's a git repository, a card offers **Commit to git: "<the request>"** with the files the team wrote since your last message. One click commits exactly those files (your own changes and anything already staged stay out), never pushes. `.consortium/` is added to the repo's local exclude list so it never shows as a change. A new message or "Not now" drops the offer.
 - The Files tab lists the five latest commits under the files.

@@ -148,6 +148,9 @@ fn files<'a>(app: &'a App, p: Pal) -> Element<'a, Message> {
                     style::icon(Icon::File, 13.0, p.faint),
                     text(dir).size(12.5).color(p.faint).wrapping(text::Wrapping::None),
                     text(file).size(12.5).color(p.text).wrapping(text::Wrapping::None),
+                    space::horizontal(),
+                    // Changed since the last commit.
+                    text(if app.changed.contains(rel) { "●" } else { "" }).size(9).color(p.accent),
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center),
@@ -159,7 +162,23 @@ fn files<'a>(app: &'a App, p: Pal) -> Element<'a, Message> {
             .into()
         }))
         .spacing(1)
-        .push(if app.commits.is_empty() { Element::from(space::vertical().height(0)) } else { commits(app, p) }),
+        .push(match app.git {
+            crate::app::GitState::Repo if !app.commits.is_empty() => commits(app, p),
+            crate::app::GitState::Repo => container(
+                text("Git: no commits yet. Approved builds will offer one.").size(11.5).color(p.faint),
+            )
+            .padding(iced::Padding { top: 18.0, left: 8.0, right: 8.0, bottom: 4.0 })
+            .into(),
+            crate::app::GitState::Untracked => container(
+                button(text("Track changes with git").size(12).color(p.muted))
+                    .padding([4, 8])
+                    .style(style::ghost(p))
+                    .on_press(Message::TrackWithGit),
+            )
+            .padding(iced::Padding { top: 14.0, left: 4.0, right: 4.0, bottom: 4.0 })
+            .into(),
+            crate::app::GitState::Other => Element::from(space::vertical().height(0)),
+        }),
     )
     .height(Length::Fill)
     .style(style::scroller(p))

@@ -61,3 +61,6 @@ Codex and Claude Code drive a browser step by step, one tool call per click. A s
 ## Commits are offered, never automatic, and never pushed (2026-12-11)
 Codex and Claude Code commit when asked. A commit is something Brett owns, so the app offers one after the reviewers approve, names exactly which files go in, and leaves anything else in the working tree alone. Pushing is left to Brett.
 
+## git init only for empty folders (2026-12-11)
+Turning someone's existing folder into a repository is a surprise, so it's a button there. An empty folder is a new project, where history only helps, so it starts as a repository automatically.
+
