@@ -823,6 +823,60 @@ pub fn detect_run(root: &Path) -> Option<RunTarget> {
     list_files(root).into_iter().find(|f| f.ends_with(".html")).map(RunTarget::Open)
 }
 
+/// A Chromium-family browser that can take headless screenshots, if one is installed.
+pub fn headless_browser() -> Option<std::path::PathBuf> {
+    [
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "/Applications/Chromium.app/Contents/MacOS/Chromium",
+        "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+        "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+    ]
+    .iter()
+    .map(std::path::PathBuf::from)
+    .find(|p| p.is_file())
+}
+
+/// The arguments for a headless screenshot of `page` into `out`. The browser
+/// gets a profile of its own, so it never touches the human's.
+pub fn screenshot_args(page: &Path, out: &Path, profile: &Path) -> Vec<String> {
+    vec![
+        "--headless=new".into(),
+        "--disable-gpu".into(),
+        "--hide-scrollbars".into(),
+        "--no-first-run".into(),
+        "--no-default-browser-check".into(),
+        "--allow-file-access-from-files".into(),
+        "--window-size=1200,900".into(),
+        format!("--user-data-dir={}", profile.display()),
+        format!("--screenshot={}", out.display()),
+        format!("file://{}", page.display()),
+    ]
+}
+
+/// A screenshot of the project's web page, saved under .consortium/shots/.
+/// None for projects that aren't a page, or with no browser to take it.
+pub async fn screenshot(root: std::path::PathBuf) -> Option<std::path::PathBuf> {
+    let Some(RunTarget::Open(rel)) = detect_run(&root) else { return None };
+    let browser = headless_browser()?;
+    let root_real = root.canonicalize().ok()?;
+    let page = root_real.join(&rel).canonicalize().ok()?;
+    if !page.starts_with(&root_real) {
+        return None;
+    }
+    let dir = root_real.join(".consortium/shots");
+    std::fs::create_dir_all(&dir).ok()?;
+    let out = dir.join(format!("{}.png", backup_stamp("shot")));
+    let profile = root_real.join(".consortium/browser");
+    let run = tokio::process::Command::new(browser)
+        .args(screenshot_args(&page, &out, &profile))
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .status();
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(30), run).await;
+    out.is_file().then_some(out)
+}
+
 /// How long a command may run before it's stopped.
 const RUN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(180);
 /// Output kept from a command: the end, where errors usually are.
@@ -1083,6 +1137,24 @@ mod tests {
         std::fs::create_dir_all(root.join("node_modules")).unwrap();
         assert_eq!(detect_run(&root), Some(RunTarget::Command("npm run dev".into())));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// cargo test live_screenshot -- --ignored --nocapture   (OUT=a web project)
+    #[tokio::test]
+    #[ignore]
+    async fn live_screenshot() {
+        let root = std::path::PathBuf::from(std::env::var("OUT").expect("OUT"));
+        let shot = screenshot(root).await.expect("no screenshot");
+        println!("shot: {} ({} bytes)", shot.display(), std::fs::metadata(&shot).unwrap().len());
+    }
+
+    #[test]
+    fn screenshot_command() {
+        let args = screenshot_args(Path::new("/p/index.html"), Path::new("/p/.consortium/shots/a.png"), Path::new("/p/.consortium/browser"));
+        assert!(args.contains(&"--headless=new".to_string()));
+        assert!(args.contains(&"--screenshot=/p/.consortium/shots/a.png".to_string()));
+        assert!(args.contains(&"--user-data-dir=/p/.consortium/browser".to_string()));
+        assert_eq!(args.last().unwrap(), "file:///p/index.html");
     }
 
     #[test]

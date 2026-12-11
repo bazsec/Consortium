@@ -291,6 +291,8 @@ pub struct App {
     titling: Vec<String>,
     reviews: HashMap<String, Review>, // chat id -> review loop
     lookups: HashMap<String, Lookups>, // message id -> lookups so far
+    /// Screenshots being taken before a code review (chat id).
+    shooting: std::collections::HashSet<String>,
     /// The human's own run of each chat's project, while it runs.
     runs: HashMap<String, iced::task::Handle>,
     /// Replies whose earlier rounds are shown in full.
@@ -380,6 +382,8 @@ pub enum Message {
     Undo(String),
     /// The human acts on a reviewer's idea (its index in the project's list).
     Idea(usize, IdeaAction),
+    /// A screenshot of the built page is ready (or couldn't be taken): review the code.
+    Shot { chat_id: String, message_id: String, path: Option<std::path::PathBuf> },
     /// Make this model (by name) the driver.
     MakeDriver(String),
     /// Run the project the way it's meant to be run (open the page, start the app).
@@ -476,6 +480,7 @@ impl App {
             activity: HashMap::new(),
             expanded: std::collections::HashSet::new(),
             runs: HashMap::new(),
+            shooting: std::collections::HashSet::new(),
             permission: HashMap::new(),
             commands: HashMap::new(),
             terminal: HashMap::new(),
@@ -535,6 +540,7 @@ impl App {
             || self.reviews.contains_key(chat_id)
             || self.permission.get(chat_id).is_some_and(|q| !q.is_empty())
             || self.commands.values().any(|(c, _)| c == chat_id)
+            || self.shooting.contains(chat_id)
     }
 
     /// Keeps the file list in step with the current chat's project folder.
@@ -892,6 +898,7 @@ impl App {
             files: Vec::new(),
             looked: Vec::new(),
             earlier: Vec::new(),
+            shot: None,
             changes: Vec::new(),
             undone: false,
         });
@@ -1134,11 +1141,11 @@ impl App {
                 if self.needs_rescue(chat_id) {
                     return self.begin_step(chat_id, Step::Rescuing);
                 }
-                self.begin_step(chat_id, Step::CodeReviewing)
+                self.review_code(chat_id)
             }
             Step::Rescuing => {
                 let fixed = chat.messages.last().is_some_and(|m| m.stage == Some(Stage::Fix) && !m.error);
-                if fixed { self.begin_step(chat_id, Step::CodeReviewing) } else { self.end_review(chat_id) }
+                if fixed { self.review_code(chat_id) } else { self.end_review(chat_id) }
             }
             Step::CodeReviewing => {
                 let round: Vec<&ChatMessage> = chat
@@ -1185,7 +1192,7 @@ impl App {
                 if fixed && self.needs_rescue(chat_id) {
                     return self.begin_step(chat_id, Step::Rescuing);
                 }
-                if blocked && fixed { self.begin_step(chat_id, Step::CodeReviewing) } else { self.end_review(chat_id) }
+                if blocked && fixed { self.review_code(chat_id) } else { self.end_review(chat_id) }
             }
         }
     }
@@ -1221,6 +1228,7 @@ impl App {
             files: Vec::new(),
             looked: Vec::new(),
             earlier: Vec::new(),
+            shot: None,
             changes: Vec::new(),
             undone: false,
         });
@@ -1255,6 +1263,11 @@ impl App {
             (Some(folder), true) => project::snapshot(folder),
             _ => String::new(),
         };
+        // Reviewers that can see images get the latest screenshot of the page.
+        let shot = (cue == Cue::ReviewCode && me.vision)
+            .then(|| chat.messages.iter().rev().find_map(|m| m.shot.clone()))
+            .flatten()
+            .filter(|p| p.is_file());
         // Reviewers also see how the latest commands went.
         if matches!(cue, Cue::ReviewCode | Cue::Rescue)
             && let Some(log) = self.terminal.get(chat_id)
@@ -1276,6 +1289,16 @@ impl App {
         }
         let mut request =
             conductor::build_request(chat, me, &user_name, &self.settings.user_bio, cue, &files, &code);
+        if let Some(shot) = shot
+            && let Some(last) = request.turns.last_mut()
+        {
+            last.text.push_str(
+                "\n\n(App: attached is a screenshot of the page as built, opened in a browser. Check it with your \
+                 own eyes: does it look right and show what was asked? Anything broken, missing, overlapping or \
+                 unreadable on screen is a problem to raise.)",
+            );
+            last.images.push(shot);
+        }
         let (provider, model_id) = (me.provider, me.model_id.clone());
         let cap = self.model(key).and_then(|m| m.max_output);
         request.max_tokens = if cue.writes_files() {
@@ -1668,6 +1691,34 @@ impl App {
         }
     }
 
+    /// Starts the code review, first taking a screenshot of a web page when a
+    /// reviewer can look at it.
+    fn review_code(&mut self, chat_id: &str) -> Task<Message> {
+        let Some(chat) = self.chats.iter().find(|c| c.id == chat_id) else { return Task::none() };
+        let someone_sees = chat.reviewers().iter().any(|p| p.vision) || chat.driver().is_some_and(|d| d.vision);
+        let latest = chat
+            .messages
+            .iter()
+            .rev()
+            .find(|m| matches!(m.stage, Some(Stage::Build | Stage::Fix)) && !m.error)
+            .map(|m| m.id.clone());
+        let (Some(folder), Some(message_id), true) = (chat.project.folder.clone(), latest, someone_sees) else {
+            return self.begin_step(chat_id, Step::CodeReviewing);
+        };
+        if !matches!(project::detect_run(&folder), Some(project::RunTarget::Open(_))) || project::headless_browser().is_none() {
+            return self.begin_step(chat_id, Step::CodeReviewing);
+        }
+        // The review step waits on the screenshot; Stop clears it.
+        self.reviews.remove(chat_id);
+        self.shooting.insert(chat_id.to_string());
+        let chat_id = chat_id.to_string();
+        Task::perform(project::screenshot(folder), move |path| Message::Shot {
+            chat_id: chat_id.clone(),
+            message_id: message_id.clone(),
+            path,
+        })
+    }
+
     /// The driver's latest Build or Fix reply ended with a failing command, and
     /// no reviewer has taken over in this step yet: time for fresh eyes.
     /// Marks the step as rescued when it says yes.
@@ -1838,6 +1889,7 @@ impl App {
         let Some(chat_id) = self.current.clone() else { return Task::none() };
         self.queue.retain(|t| t.chat_id != chat_id);
         self.reviews.remove(&chat_id);
+        self.shooting.remove(&chat_id);
         self.permission.remove(&chat_id);
         self.commands.retain(|_, (c, handle)| {
             if *c == chat_id {
@@ -2240,6 +2292,7 @@ impl App {
                     files: Vec::new(),
             looked: Vec::new(),
             earlier: Vec::new(),
+            shot: None,
             changes: Vec::new(),
             undone: false,
                 });
@@ -2279,6 +2332,16 @@ impl App {
                         Task::none()
                     }
                 }
+            }
+            Message::Shot { chat_id, message_id, path } => {
+                if !self.shooting.remove(&chat_id) {
+                    return Task::none(); // stopped meanwhile
+                }
+                if let Some(m) = self.chat_mut(&chat_id).and_then(|c| c.messages.iter_mut().find(|m| m.id == message_id)) {
+                    m.shot = path;
+                }
+                self.save_chat(&chat_id);
+                self.begin_step(&chat_id, Step::CodeReviewing)
             }
             Message::MakeDriver(name) => {
                 let Some(id) = self.current.clone() else { return Task::none() };
@@ -2476,6 +2539,7 @@ impl App {
                     files: Vec::new(),
                     looked: Vec::new(),
                     earlier: Vec::new(),
+                    shot: None,
                     changes: Vec::new(),
                     undone: false,
                 });

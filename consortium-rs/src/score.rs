@@ -128,7 +128,7 @@ mod tests {
             id: crate::data::new_id(),
             author: Author::Model { provider: Provider::OpenAI, model_id: name.into(), name: name.into(), color: 0 },
             content: String::new(), images: vec![], timestamp: 0, error: false, pending: false,
-            stage: Some(stage), files: vec![], looked: vec![], earlier: vec![], changes: vec![], undone: false,
+            stage: Some(stage), files: vec![], looked: vec![], earlier: vec![], shot: None, changes: vec![], undone: false,
         }
     }
 

@@ -81,7 +81,7 @@ Status: todo / doing / done. Each item has a one-line test for "done".
 
 | # | Item | Status | Done when |
 |---|------|--------|-----------|
-| 38 | Nobody looks at the running page: web UIs are only checked by reading code | todo | After a web build, the app takes a headless-browser screenshot and a vision-capable reviewer checks it against the request |
+| 38 | Nobody looks at the running page: web UIs are only checked by reading code | done | After a web build, the app takes a headless-browser screenshot and a vision-capable reviewer checks it against the request |
 | 39 | Reviewers overlap: each looks for the same things | todo | Optional reviewer roles (correctness, UX, tests, security), so each reviewer covers a different angle |
 | 40 | You can't steer while a step runs (Claude Code takes a message mid-task) | todo | A message sent while the driver works is queued and shown to it at its next round |
 

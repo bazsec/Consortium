@@ -5,6 +5,13 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — #38 visual check
+- After a web project is built or fixed, the app takes a headless screenshot of the page (Chrome, Chromium, Brave or Edge, with a browser profile of its own inside `.consortium/`, 30 s limit) before the code review. Reviewers whose model can see images get it attached with a note to check it with their own eyes. The screenshot shows under the reply that built it ("What the page looks like"); click to enlarge.
+- Skipped quietly when the project isn't a web page, no browser is installed, or no one on the team can see images. Stop cancels it.
+- Live: on the shop page with the total made white-on-white, Grok reported "the page shows 'Total: $'", unreadable, and named the CSS rule. A real headless screenshot of the audit shop rendered correctly, with its script run.
+- Tested: unit test for the browser command; 28 pass.
+- Next: release v009, then #39, reviewer roles.
+
 ### 2026-12-11 — Audit (fourth)
 - Live run on a multi-file JS shop (discount codes): correct by hand, tests pass, review caught two real bugs pre-code. See AUDIT.md.
 - Added #38 (visual check by a vision reviewer), #39 (reviewer roles), #40 (steer mid-step).

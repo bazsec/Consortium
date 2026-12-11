@@ -599,6 +599,9 @@ pub struct ChatMessage {
     /// looked things up and carried on. Shown only; not sent to models.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub earlier: Vec<String>,
+    /// In Code mode: a screenshot of the web page this reply built.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shot: Option<std::path::PathBuf>,
     /// In Code mode: how to undo this reply's file changes, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changes: Vec<Change>,

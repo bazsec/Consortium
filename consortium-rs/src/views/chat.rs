@@ -498,6 +498,17 @@ fn message_view<'a>(app: &'a App, chat: &'a Chat, m: &'a ChatMessage, p: Pal) ->
             if !m.files.is_empty() {
                 body = body.push(written_files(m, app.is_busy(&chat.id), p));
             }
+            if let Some(shot) = m.shot.as_ref().filter(|s| s.is_file()) {
+                body = body.push(
+                    column![
+                        row![style::icon(Icon::Eye, 12.0, p.faint), text("What the page looks like").size(12).color(p.faint)]
+                            .spacing(6)
+                            .align_y(Alignment::Center),
+                        images(std::slice::from_ref(shot), 380.0),
+                    ]
+                    .spacing(6),
+                );
+            }
             if let Some(chip) = idea_chip(chat, m, p) {
                 body = body.push(chip);
             }

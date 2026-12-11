@@ -49,3 +49,6 @@ Long requests that end with code or test output invite a diagnosis instead of a 
 ## The scoreboard is computed, not stored (2026-12-11)
 Scores are worked out from the chat's messages every time they're shown, so undoing a step or deleting a reply corrects them automatically, and there's no extra state to drift. A switch is only suggested with enough evidence (2+ build steps each, a 25-point lead); it never switches drivers on its own.
 
+## Screenshots go to reviewers that can see (2026-12-11)
+A model reading HTML and CSS misses things a glance catches (invisible text, overlap, a blank page when a script fails). Codex and Claude Code can use a browser; a multi-model team can do one better by giving the picture to a *different* model than the one that wrote the code. Headless Chrome is used because it's usually installed and needs no extra setup; it gets its own throwaway profile so it never touches Brett's browser.
+

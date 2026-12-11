@@ -1,18 +1,17 @@
-# Plan: #38 Visual check
+# Plan: #39 Reviewer roles
 
 ## Goal
-After a web project is built, a reviewer that can see images looks at a screenshot of the page, not just the code.
+With two or more reviewers, each covers a different angle instead of all looking for the same things.
 
 ## Approach
-- Take a screenshot headlessly with Chrome if it's installed (`--headless --screenshot --window-size=1200,900 file://…/index.html`), into `.consortium/shots/`. No Chrome: skip quietly.
-- Attach it to the code review turn of reviewers whose model takes images (`Participant.vision`), with a note: check it looks right and matches the request.
-- Show the screenshot in the chat under the build ("What the page looks like").
+- Roles: Correctness (does it run, logic, edge cases), Experience (what the user sees and does; gets the screenshot first), Tests (are the important paths tested, do the tests test anything), Security & data (unsafe input, secrets, data loss).
+- Assigned automatically in order to the reviewers (1 reviewer: all-round, as now). The human can change a reviewer's role in the panel.
+- Each reviewer's plan and code review prompt names its role and says others cover the rest.
 
 ## Files
-- `consortium-rs/src/project.rs` — `screenshot(root) -> Option<PathBuf>`.
-- `consortium-rs/src/app.rs` — take it after Build/Fix; attach to ReviewCode for vision reviewers.
-- `consortium-rs/src/views/chat.rs` — show it.
+- `consortium-rs/src/data.rs` — `Project.roles: map of participant key → Role`.
+- `consortium-rs/src/conductor.rs` — role text in review prompts.
+- `consortium-rs/src/views/project.rs` — role picker in the Team section.
 
 ## Tests
-- Unit: finds Chrome / builds the command.
-- Live: screenshot of the audit shop; a vision reviewer describes and judges it.
+- Unit: default assignment; prompt contains the role.
