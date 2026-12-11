@@ -5,6 +5,11 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — Seventh audit
+- Python unit converter from scratch in a git project: 167 s, approved with 8 ✓ promises; 16 hand inputs all right except temperatures below absolute zero, which nobody caught. Committed with the app's helper cleanly. Details in AUDIT.md.
+- New gaps: #49 (a reviewer who tries to break it), #50 (real commit messages).
+- Next: #49.
+
 ### 2026-12-11 — #48 git for new projects
 - Picking an **empty** folder for a Code mode project starts a git repository there (a new project has nothing to lose). An existing folder that isn't in any repository gets a "Track changes with git" button in the Files tab; a folder inside someone else's repository is left alone.
 - In a git project the Files tab marks files changed since the last commit with a dot, and says "no commits yet" until the first one.

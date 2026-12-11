@@ -1,8 +1,16 @@
 # Audit: Code mode vs Codex and Claude Code
 
-Last audit: 2026-12-11 (sixth), after #41–#45.
+Last audit: 2026-12-11 (seventh), after #46, #47, #19, #10, #48.
 
-## Sixth audit (2026-12-11)
+## Seventh audit (2026-12-11)
+Live run: a Python command-line unit converter from scratch, in an empty git repo (not a web page, so no screenshot or PLAY). ChatGPT drove, Grok reviewed.
+- Plan in 6 s, sized large; Grok approved and pitched an idea (print "5 km = 3.107 mi"). Build in one 100 s reply with tests run; code review: 8 ✓ promises, approved. 167 s total.
+- By hand, 16 inputs: every ordinary conversion is right (5 km → 3.107 mi, 100 F → 37.78 C, −40 C → −40 F, 1 lb → 16 oz), errors are clear (km to kg names both kinds; an unknown unit lists the valid ones), exit codes are right.
+- **Missed by everyone:** temperatures below absolute zero are accepted (−5 K → −278.1 C; −300 C → −26.85 K). The plan never mentioned physical limits and the reviewer only checked against the plan. Claude Code wouldn't reliably catch it either, but a team can do better: one reviewer whose job is to break things (#49).
+- Committed with the app's helper as the Commit button would: only the team's files, `.consortium/` excluded, nothing left over. **Gap:** the message is just the request cut short ("…convert.py with…"); Codex and Claude Code write a real summary (#50).
+- The driver's idea verdict for Grok's pitch didn't appear in the build, so the idea sits undecided (the build prompt asks for it; the driver skipped it).
+
+## Earlier: sixth audit (2026-12-11)
 Live run: a feature on an **existing** project, a best score for the memory game (fewest moves, then time; saved between visits; "New best!"). ChatGPT drove, Grok reviewed.
 - Plan in 9 s, sized large, approved. Build in one 89 s reply: a pure `isNewBest` rule with 4 tests, localStorage handling (malformed or blocked storage ignored), and a "No wins yet" line.
 - **New:** the driver used PLAY on its own. It won a game in the hidden browser, checked "New best!", checked that reset kept the record, and reloaded to check it was saved. Claude Code does this with a browser tool; Codex usually doesn't for a static page.

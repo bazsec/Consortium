@@ -1521,6 +1521,18 @@ mod tests {
         assert!(std::fs::read_dir(root.join(".consortium/play")).unwrap().next().is_none(), "test page left behind");
     }
 
+    /// cargo test live_commit -- --ignored --nocapture   (OUT=a git project, FILES=a,b MSG=...)
+    #[test]
+    #[ignore]
+    fn live_commit() {
+        let root = std::path::PathBuf::from(std::env::var("OUT").expect("OUT"));
+        let files: Vec<String> = std::env::var("FILES").unwrap().split(',').map(String::from).collect();
+        println!("changed before: {:?}", changed_since_commit(&root));
+        println!("commit: {:?}", commit_paths(&root, &files, &std::env::var("MSG").unwrap()));
+        println!("log: {:?}", git_log(&root, 3));
+        println!("changed after: {:?}", changed_since_commit(&root));
+    }
+
     #[test]
     fn commits_only_the_teams_files() {
         let root = std::env::temp_dir().join(format!("consortium-git-{}", crate::data::new_id()));
