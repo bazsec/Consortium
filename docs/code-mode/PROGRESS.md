@@ -5,6 +5,13 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — #35 scoreboard and suggested driver
+- The Decisions tab now opens with a **Team** section once anything has been built: per model, builds approved first time, blocks received, times it needed help, times it took over, catches made in review, and ideas taken, plus a 0–100 rating for builders. Worked out from the chat itself (undone and failed replies don't count), so it's always current.
+- When another model has a clearly better record (at least 2 build steps each and a 25-point lead), it suggests "Let X drive" with a button.
+- Tested: unit tests for the scores and the suggestion on synthetic chats; app launches cleanly. 27 pass.
+- Not yet checked on screen.
+- Next: audit (due: 4 items since the last).
+
 ### 2026-12-11 — v008 released
 - Released **v008** (reviewer takes over; the Grok no-code fix). Universal binary, codesign OK, dmg VALID, version 8. Latest release.
 - Next: #35, a scoreboard and suggested driver.

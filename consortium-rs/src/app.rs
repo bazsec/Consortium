@@ -380,6 +380,8 @@ pub enum Message {
     Undo(String),
     /// The human acts on a reviewer's idea (its index in the project's list).
     Idea(usize, IdeaAction),
+    /// Make this model (by name) the driver.
+    MakeDriver(String),
     /// Run the project the way it's meant to be run (open the page, start the app).
     RunProject,
     /// Stop the project's run.
@@ -2277,6 +2279,19 @@ impl App {
                         Task::none()
                     }
                 }
+            }
+            Message::MakeDriver(name) => {
+                let Some(id) = self.current.clone() else { return Task::none() };
+                if self.is_busy(&id) {
+                    return Task::none();
+                }
+                let Some(c) = self.chat_mut(&id) else { return Task::none() };
+                let Some(key) = c.participants.iter().find(|p| p.enabled && p.name == name).map(|p| p.key()) else {
+                    return Task::none();
+                };
+                c.project.driver = Some(key);
+                self.save_chat(&id);
+                Task::none()
             }
             Message::RunProject => {
                 let Some(chat) = self.current_chat() else { return Task::none() };

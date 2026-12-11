@@ -46,3 +46,6 @@ A model that has failed 3 times tends to keep trying the same idea. A different 
 ## Writing turns end on the instruction (2026-12-11)
 Long requests that end with code or test output invite a diagnosis instead of a change. Every writing turn now ends with a one-line reminder that the reply must contain FILE or EDIT blocks.
 
+## The scoreboard is computed, not stored (2026-12-11)
+Scores are worked out from the chat's messages every time they're shown, so undoing a step or deleting a reply corrects them automatically, and there's no extra state to drift. A switch is only suggested with enough evidence (2+ build steps each, a 25-point lead); it never switches drivers on its own.
+

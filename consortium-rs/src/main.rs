@@ -6,6 +6,7 @@ mod conductor;
 mod data;
 mod diff;
 mod project;
+mod score;
 mod update;
 mod style;
 mod views;

@@ -326,6 +326,69 @@ fn terminal<'a>(app: &'a App, chat: &'a Chat, p: Pal) -> Element<'a, Message> {
 }
 
 fn decisions<'a>(chat: &'a Chat, p: Pal) -> Element<'a, Message> {
+    let team = team(chat, p);
+    let inner = decisions_and_ideas(chat, p);
+    match team {
+        Some(team) => column![team, inner].spacing(12).height(Length::Fill).into(),
+        None => inner,
+    }
+}
+
+/// How each model has done in this project, and who the record says should drive.
+fn team<'a>(chat: &'a Chat, p: Pal) -> Option<Element<'a, Message>> {
+    let scores = crate::score::scores(chat);
+    if scores.iter().all(|s| s.builds == 0) {
+        return None;
+    }
+    let driver = chat.driver().map(|d| d.name.clone()).unwrap_or_default();
+    let rows = column(scores.into_iter().map(|s| {
+        let mut facts = Vec::new();
+        if s.builds > 0 {
+            facts.push(format!("{}/{} approved first time", s.approved_first, s.builds));
+        }
+        if s.blocked > 0 {
+            facts.push(format!("{} blocked", s.blocked));
+        }
+        if s.rescued > 0 {
+            facts.push(format!("needed help {}×", s.rescued));
+        }
+        if s.rescues > 0 {
+            facts.push(format!("took over {}×", s.rescues));
+        }
+        if s.catches > 0 {
+            facts.push(format!("{} catches", s.catches));
+        }
+        if s.ideas_taken > 0 {
+            facts.push(format!("{} ideas taken", s.ideas_taken));
+        }
+        let mut name = row![text(s.name.clone()).size(12.5).font(SEMIBOLD).color(p.text)].spacing(6).align_y(Alignment::Center);
+        if s.name == driver {
+            name = name.push(text("driving").size(10.5).color(p.faint));
+        }
+        if let Some(r) = crate::score::rating_of(&s) {
+            name = name.push(space::horizontal()).push(text(format!("{r}")).size(12).font(Font::MONOSPACE).color(p.muted));
+        }
+        column![name, text(facts.join(" · ")).size(11.5).color(p.faint)].spacing(2).into()
+    }))
+    .spacing(8);
+    let mut col = column![text("Team").size(12).font(SEMIBOLD).color(p.muted), rows].spacing(8);
+    if let Some(better) = crate::score::suggested_driver(chat) {
+        col = col.push(
+            row![
+                text(format!("{better} has the better record here.")).size(12).color(p.text).width(Length::Fill),
+                button(text(format!("Let {better} drive")).size(11.5))
+                    .padding([3, 8])
+                    .style(style::secondary(p))
+                    .on_press(Message::MakeDriver(better.clone())),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        );
+    }
+    Some(container(col).padding([10, 12]).width(Length::Fill).style(style::panel(p, 10.0)).into())
+}
+
+fn decisions_and_ideas<'a>(chat: &'a Chat, p: Pal) -> Element<'a, Message> {
     if !chat.project.ideas.is_empty() {
         let ideas = column(chat.project.ideas.iter().enumerate().rev().map(|(i, idea)| idea_row(i, idea, p))).spacing(6);
         let mut col = column![
