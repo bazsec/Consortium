@@ -31,7 +31,7 @@ Status: todo / doing / done. Each item has a one-line test for "done".
 | 53 | A driver's code in a format the parser misses stays in the chat and isn't saved (Brett: "writing all of the code in the chat box") | partly (loose headers accepted in builds; need Brett's chat to confirm the cause) |
 | 54 | Run a native game from the app: a "Run" button that opens the Godot or Rust game window | done | One click runs `cargo run` or Godot on the project and shows its output |
 | 55 | Reviewers with vision see web pages but not native games | done (Godot; Rust games not yet) | Godot games are captured with `--write-movie` and shown to vision reviewers like page screenshots |
-| 57 | The driver's response sometimes leaves out the DECISIONS block, so adopted/kept points aren't recorded | todo | A response with no block gets one reminder; the decisions list fills in |
+| 57 | The driver's response sometimes leaves out the DECISIONS block, so adopted/kept points aren't recorded | done | A response with no block gets one reminder; the decisions list fills in |
 | 58 | RUN is one line, so multi-line scripts (heredocs) silently lose their body (ninth audit: most of a 7-minute review) | done | `RUN:` followed by a ```sh block runs the whole script; a heredoc on one RUN line gets a clear error |
 | 59 | Commands can write outside the project (ninth audit: copied to /tmp) | partly (scratch $TMPDIR inside the project, told to stay inside; not enforced) | Commands get a project scratch folder ($TMPDIR inside .consortium) and are told to stay in the project |
 | 60 | A reviewer's IDEA that names a flaw is lost after approval | todo | Offer it as a one-click follow-up fix |

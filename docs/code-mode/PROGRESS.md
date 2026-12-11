@@ -5,6 +5,12 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — #57 missing DECISIONS block
+- When the driver's response to a critique has no DECISIONS block and no QUESTION, the app asks the driver on the side, in the background, for just the block and records what comes back. The response in the chat is left as it is (a follow-up turn would have folded it away), and the flow doesn't wait.
+- Live: the "clean up my downloads folder" request; the response again had no block; the side request returned two ADOPTED lines credited to Grok (numbered names on collisions; per-category counts). A second run died early in the harness and didn't recur on a rerun (Grok approved outright that time).
+- Tested: detecting a missing block (on the raw reply, since the shown text hides the block); 51 pass; app launches.
+- Next: tenth audit (three items since the ninth), then #60.
+
 ### 2026-12-11 — #58 multi-line RUN, #59 scratch folder, a better press
 - **#58:** a bare `RUN:` (or `RUN: sh`) line followed by a code block runs the whole block as one script, like PLAY. A one-line command with a heredoc (`python3 - << 'PY'`) isn't run; the model is told to send a script block instead. The prompt shows the block form.
 - **#59:** every command gets `TMPDIR` set to a fresh folder inside the project's `.consortium/tmp`, cleared when it ends, and models are told to stay inside the project and use $TMPDIR. `mktemp -d` now lands inside the project. Not enforced: a command can still name /tmp outright.

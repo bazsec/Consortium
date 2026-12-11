@@ -375,6 +375,8 @@ pub struct App {
 
 #[derive(Debug, Clone)]
 pub enum Message {
+    /// The DECISIONS block a driver's response left out, asked for on the side.
+    DecisionsFilled { chat_id: String, message_id: String, text: Option<String> },
     /// The message list moved (by the user or by new content).
     MessagesScrolled(iced::widget::scrollable::Viewport),
     // Onboarding
@@ -1564,6 +1566,7 @@ impl App {
         }
         let mut decisions = Vec::new();
         let mut question = None;
+        let mut fill_decisions = false;
         let mut pitched: Option<String> = None;
         let mut commit_subject: Option<String> = None;
         let mut quick: Option<bool> = None;
@@ -1592,6 +1595,7 @@ impl App {
                 let raw = std::mem::take(&mut message.content);
                 if message.stage == Some(Stage::Response) {
                     let (_, found, q) = conductor::parse_response(&raw, data::now());
+                    fill_decisions = found.is_empty() && q.is_none() && conductor::lacks_decisions(&raw);
                     decisions = found;
                     question = q;
                 }
@@ -1770,22 +1774,41 @@ impl App {
             self.update_rendered(message_id, &final_content);
         }
 
+        // A response with no DECISIONS block: ask for just the block, on the side.
+        let fill = if fill_decisions { self.fill_decisions(&chat_id, message_id) } else { Task::none() };
+
         // The review loop moves on once every reply of its step is in.
         if let Some(r) = self.reviews.get_mut(&chat_id)
             && r.waiting.remove(message_id)
         {
             if r.waiting.is_empty() && !r.starting {
-                return self.advance(&chat_id);
+                return Task::batch([fill, self.advance(&chat_id)]);
             }
-            return Task::none();
+            return fill;
         }
 
         let next = self.next_turn();
         if self.is_busy(&chat_id) {
-            return next;
+            return Task::batch([fill, next]);
         }
         self.save_chat(&chat_id);
-        Task::batch([next, self.maybe_title(&chat_id)])
+        Task::batch([fill, next, self.maybe_title(&chat_id)])
+    }
+
+    /// Asks the driver, in the background, for the DECISIONS block its
+    /// response left out; DecisionsFilled records it.
+    fn fill_decisions(&self, chat_id: &str, message_id: &str) -> Task<Message> {
+        let Some(chat) = self.chats.iter().find(|c| c.id == chat_id) else { return Task::none() };
+        let Some(driver) = chat.driver() else { return Task::none() };
+        let req = conductor::decisions_request(chat, driver, &self.user_name(), &self.settings.user_bio);
+        let key = self.settings.key(driver.provider).to_string();
+        let (provider, model) = (driver.provider, driver.model_id.clone());
+        let (chat_id, message_id) = (chat_id.to_string(), message_id.to_string());
+        Task::perform(api::complete(provider, key, model, req), move |r| Message::DecisionsFilled {
+            chat_id: chat_id.clone(),
+            message_id: message_id.clone(),
+            text: r.ok(),
+        })
     }
 
     /// If a reply asked to read, search or run things in the project,
@@ -2351,6 +2374,19 @@ impl App {
                 self.new_chat();
                 self.attachments.clear();
                 operation::focus(COMPOSER)
+            }
+            Message::DecisionsFilled { chat_id, message_id, text } => {
+                let Some(text) = text else { return Task::none() };
+                let (_, found, _) = conductor::parse_response(&text, data::now());
+                if found.is_empty() {
+                    return Task::none();
+                }
+                if let Some(chat) = self.chat_mut(&chat_id) {
+                    chat.project.decisions.extend(found.into_iter().map(|d| Decision { source: message_id.clone(), ..d }));
+                }
+                self.sync_notes(&chat_id);
+                self.save_chat(&chat_id);
+                Task::none()
             }
             Message::MessagesScrolled(view) => {
                 let bottom = at_bottom(view.absolute_offset().y, view.content_bounds().height, view.bounds().height);

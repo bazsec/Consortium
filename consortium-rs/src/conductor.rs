@@ -917,6 +917,33 @@ example:\n\nRUN: npm test\nRUN: node -e \"console.log(require('./index.js').pars
 real test command and at least two inputs the plan doesn't mention. You'll see the results, then tick each plan \
 promise with ✓ or ✗ and give your verdict.)";
 
+/// A response to the reviewers that left out its DECISIONS block (and asked
+/// no QUESTION), so nothing it adopted or kept would be recorded.
+pub fn lacks_decisions(raw: &str) -> bool {
+    // The shown text hides the block, so look at the whole reply.
+    !final_text(raw).is_empty() && trailer_start(raw).is_none()
+}
+
+/// A side request for just the missing DECISIONS block, answered in the
+/// background; the driver's reply itself is left as it is.
+pub fn decisions_request(chat: &Chat, driver: &Participant, user_name: &str, user_bio: &str) -> ChatRequest {
+    let mut req = build_request(chat, driver, user_name, user_bio, Cue::Reply, &[], "");
+    let ask = "(App: your last reply answered the reviewers but left out the DECISIONS block, so nothing you \
+        adopted or kept was recorded. Reply with only the block for that reply, one line per reviewer point, and \
+        nothing else:\nDECISIONS:\n- ADOPTED: <the change> | <who suggested it>\n- KEPT: <your approach, over \
+        their suggestion> | <who suggested the alternative> | <why>)"
+        .to_string();
+    match req.turns.last_mut() {
+        Some(last) if last.role == Role::User => {
+            last.text.push_str("\n\n");
+            last.text.push_str(&ask);
+        }
+        _ => req.turns.push(Turn { role: Role::User, text: ask, images: Vec::new() }),
+    }
+    req.max_tokens = Some(1500);
+    req
+}
+
 /// The second push for a review that keeps announcing. If it has looked at
 /// nothing yet and the project has a check, hand it the exact line to write;
 /// otherwise ask for a verdict now.
@@ -1169,6 +1196,15 @@ mod tests {
         assert_eq!(play_evidence("ChatGPT", &[]), "");
         let e = play_evidence("ChatGPT", &["Script:\n```js\nclick('#a')\n```\nPLAY index.html ->\nLog:\nok".into()]);
         assert!(e.contains("ChatGPT tried the page") && e.contains("click('#a')") && e.contains("Log:\nok"), "{e}");
+    }
+
+    #[test]
+    fn missing_decisions() {
+        assert!(lacks_decisions("I'll adopt stale-file reporting.\n\n**Updated plan:** sort by type."));
+        assert!(!lacks_decisions("Good points.\n\nDECISIONS:\n- ADOPTED: undo | Grok"));
+        assert!(!lacks_decisions("Fine.\nQUESTION: Delete old files? | yes (Grok) | no (ChatGPT)"));
+        let (_, found, _) = parse_response("DECISIONS:\n- ADOPTED: stale-file report | Grok\n- KEPT: no deletion | Grok | safer", 0);
+        assert_eq!(found.len(), 2);
     }
 
     #[test]
@@ -1746,6 +1782,14 @@ mod live_build {
             println!("===== RESPONSE decisions={} question={}\n{prose}\n", decisions.len(), q.is_some());
             if let Some(q) = &q {
                 println!("===== QUESTION FOR BRETT {q:?}");
+            }
+            if decisions.is_empty() && q.is_none() && lacks_decisions(&resp) {
+                let mut c = chat.clone();
+                c.messages.push(msg(as_model(&driver), Some(Stage::Response), prose.clone(), vec![]));
+                let req = decisions_request(&c, &driver, "Brett", "");
+                let text = crate::api::complete(driver.provider, s.key(driver.provider).to_string(), driver.model_id.clone(), req).await.unwrap_or_default();
+                let (_, filled, _) = parse_response(&text, 0);
+                println!("===== DECISIONS FILLED ({}):\n{}", filled.len(), text.trim());
             }
             chat.messages.push(msg(as_model(&driver), Some(Stage::Response), prose, vec![]));
         }
