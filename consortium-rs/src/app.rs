@@ -314,6 +314,8 @@ pub struct App {
     lookups: HashMap<String, Lookups>, // message id -> lookups so far
     /// Notes the human sent while the team was working, not yet seen by a model.
     pub notes: HashMap<String, Vec<String>>,
+    /// Set while Stop finishes the replies it cut short.
+    stopping: bool,
     /// Approved builds waiting to be committed (chat id).
     pub commit_offers: HashMap<String, CommitOffer>,
     /// What each reply's PLAY scripts found (message id → script and report), for its reviewers.
@@ -532,6 +534,7 @@ impl App {
             playing: HashMap::new(),
             play_reports: HashMap::new(),
             commit_offers: HashMap::new(),
+            stopping: false,
             permission: HashMap::new(),
             commands: HashMap::new(),
             terminal: HashMap::new(),
@@ -1532,7 +1535,9 @@ impl App {
 
     /// Finishes a reply: drops silent/empty ones, then starts the next queued turn.
     fn finish(&mut self, message_id: &str, error: Option<String>) -> Task<Message> {
+        // A reply cut short by Stop runs nothing it asked for.
         if error.is_none()
+            && !self.stopping
             && let Some(task) = self.answer_lookups(message_id)
         {
             return task;
@@ -1558,6 +1563,7 @@ impl App {
             .and_then(|(c, _)| self.chats.iter().find(|x| &x.id == c))
             .and_then(|c| c.project.folder.clone());
         let mut wrote_files = false;
+        let stopped = self.stopping;
         let Some((chat_id, message)) = self.find_message(message_id) else { return Task::none() };
         message.pending = false;
         let remove = match error {
@@ -1611,6 +1617,12 @@ impl App {
                     let (prose, files, cut) = project::parse_files(&message.content);
                     let mut notes = Vec::new();
                     match &folder {
+                        // Stopped mid-reply: save none of it, so the project isn't left half-changed.
+                        Some(_) if stopped && (!files.is_empty() || !cut.is_empty()) => {
+                            let names: Vec<String> =
+                                files.iter().map(|f| f.path.clone()).chain(cut.iter().cloned()).collect();
+                            notes.push(format!("Stopped before saving, so nothing from this reply was written ({}).", names.join(", ")));
+                        }
                         Some(folder) if !files.is_empty() => {
                             let (written, refused, changes) = project::write_files_tracked(folder, &files);
                             for c in changes {
@@ -1632,7 +1644,7 @@ impl App {
                         None if !files.is_empty() => notes.push("No project folder is chosen, so nothing was saved.".into()),
                         _ => {}
                     }
-                    if !cut.is_empty() {
+                    if !cut.is_empty() && !stopped {
                         notes.push(format!(
                             "The reply was cut off while writing {}, so that file wasn't saved.",
                             cut.join(", ")
@@ -2175,6 +2187,7 @@ impl App {
         }
         let ids: Vec<String> =
             self.running.iter().filter(|(_, (c, _))| *c == chat_id).map(|(id, _)| id.clone()).collect();
+        self.stopping = true;
         for id in &ids {
             if let Some((_, handle)) = self.running.get(id) {
                 handle.abort();
@@ -2193,6 +2206,7 @@ impl App {
                 }
             }
         }
+        self.stopping = false;
         // Replies paused for lookups or commands: keep what they said.
         let running = &self.running;
         if let Some(chat) = self.chats.iter_mut().find(|c| c.id == chat_id) {
@@ -3641,6 +3655,45 @@ fn user_note(text: String) -> ChatMessage {
         shot: None,
         changes: Vec::new(),
         undone: false,
+    }
+}
+
+#[cfg(test)]
+mod stopping {
+    use super::*;
+
+    #[test]
+    fn stop_mid_build_saves_nothing_and_runs_nothing() {
+        let data = std::env::temp_dir().join(format!("consortium-data-{}", data::new_id()));
+        let folder = std::env::temp_dir().join(format!("consortium-stop-{}", data::new_id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        // SAFETY: only this test reads the variable, before any thread uses the store.
+        unsafe { std::env::set_var("CONSORTIUM_DATA_DIR", &data) };
+        let (mut app, _) = App::new();
+        let mut chat = Chat::new(Vec::new());
+        chat.workspace = Workspace::Code;
+        chat.project.folder = Some(folder.clone());
+        let chat_id = chat.id.clone();
+        let model = Author::Model { provider: data::Provider::OpenAI, model_id: "m".into(), name: "M".into(), color: 0 };
+        let mut m = user_note(String::new()).with_author(model);
+        m.stage = Some(Stage::Build);
+        m.pending = true;
+        // One file finished, one cut off mid-stream, and a command asked for.
+        m.content = "Building it.\n\nFILE: index.html\n```html\n<p>new</p>\n```\n\nRUN: touch ran.txt\n\nFILE: app.js\n```js\nconst a =".into();
+        let id = m.id.clone();
+        chat.messages.push(m);
+        app.chats.insert(0, chat);
+        app.current = Some(chat_id.clone());
+        app.running.insert(id.clone(), (chat_id.clone(), Task::<Message>::none().abortable().1));
+        let _ = app.stop();
+        assert!(!folder.join("index.html").exists(), "a finished file from a stopped reply was saved");
+        assert!(!folder.join("ran.txt").exists());
+        assert!(app.running.is_empty() && !app.is_busy(&chat_id) && !app.stopping);
+        let m = &app.chats.iter().find(|c| c.id == chat_id).unwrap().messages[0];
+        assert!(!m.pending && m.files.is_empty());
+        assert!(m.content.contains("Stopped before saving") && m.content.contains("index.html, app.js"), "{}", m.content);
+        let _ = std::fs::remove_dir_all(&folder);
+        let _ = std::fs::remove_dir_all(&data);
     }
 }
 

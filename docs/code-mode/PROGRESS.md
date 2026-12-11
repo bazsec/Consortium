@@ -5,6 +5,13 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — #12 Stop halts everything, cleanly
+- Found: Stop mid-build kept "whatever was written so far" by finishing the reply normally, so FILE blocks completed before Stop were saved (a half-done step on disk) and RUN/READ lines in it were still run.
+- Now, while Stop finishes the replies it cut short, nothing is written and no lookups or commands run. The reply keeps its prose and says "Stopped before saving, so nothing from this reply was written (index.html, app.js)". Commands, plays, screenshots, queued turns and permission prompts were already cancelled; notes go back to the composer.
+- The live status part of this item already existed (each reply's activity line: "Running…", "Reading…", "Writing x… N lines").
+- Tested: a new test builds a real App (temporary data folder) and stops a Build reply holding a finished file, a cut-off file and a RUN line. Nothing is saved or run and the chat ends idle. With the fix switched off the test fails. 42 pass; app launches.
+- Next: eighth audit (four items since the last), then #13 long tasks.
+
 ### 2026-12-11 — #11 large projects
 - Projects whose code fits the 90 KB budget are sent whole, as before. Bigger ones now get, in full: files changed in this request first, then files named in the request, plan or reviews (path, file name or a distinctive stem), then the most recently changed. Every other file gets one outline line (size and top-level function/class names) instead of being silently dropped, with "READ any you need".
 - Live: a 400 KB project (100 inventory modules plus a small pricing module with a SAVE15 bug, older than the rest). The request named no file. The plan, seeing pricing.py only as an outline line ("subtotal, apply_code, total"), named it; build and review then got it in full. Sized small, fixed with a regression test, approved; 39 s. By hand: SAVE15 on $100 → $85 + shipping; tests pass.
