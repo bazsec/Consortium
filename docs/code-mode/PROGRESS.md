@@ -5,6 +5,11 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — #32 planning sees the code
+- Planning and plan review now get the project's code (same snapshot and budget as building, plus the notes), and the driver is told to name real functions and READ anything missing first. Empty projects say so.
+- Live: on a to-do CLI whose bug is in a function I renamed to `mark()` (so it can't be guessed), the plan named `mark()`, explained the off-by-one against `render()`, and added a `done 0` edge case. In 3 s.
+- Next: #33, a faster path for small changes.
+
 ### 2026-12-11 — Audit (third)
 - Live run on an existing Python project (fix a bug, add due dates). Works end to end; checked by hand. See AUDIT.md.
 - Added #32–#37. Biggest gaps: small changes are slow (#33), and planning doesn't read the code (#32).

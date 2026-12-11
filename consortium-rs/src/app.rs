@@ -1192,7 +1192,7 @@ impl App {
             (Workspace::Code, Some(folder)) => project::list_files(folder),
             _ => Vec::new(),
         };
-        let needs_code = matches!(cue, Cue::Build | Cue::ReviewCode | Cue::Fix);
+        let needs_code = matches!(cue, Cue::Plan | Cue::Critique | Cue::Build | Cue::ReviewCode | Cue::Fix);
         let mut code = match (&chat.project.folder, needs_code) {
             (Some(folder), true) => project::snapshot(folder),
             _ => String::new(),

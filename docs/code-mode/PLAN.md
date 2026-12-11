@@ -1,16 +1,18 @@
-# Plan: #32 Planning sees the code
+# Plan: #33 Right-size the process
 
 ## Goal
-In an existing project, the plan is based on the actual code, not just file names.
+Small changes (a bug fix, a tweak) finish in well under a minute; big ones still get the full review.
 
 ## Approach
-- Plan and Critique cues get the code snapshot too, when the project already has files (the same budget as building).
-- The driver is told: if the snapshot leaves out files that matter, READ them before planning.
-- Fresh projects (no files yet) are unchanged.
+- The driver's plan starts with one line: `SIZE: small` or `SIZE: large`. Small means a change to a few lines in one or two files with no design choices.
+- Small: skip the plan review; go straight to Build. The code review still runs after (the safety net stays), but reviewers are told to keep it brief.
+- The human can always ask for a review; Build it / Keep building is unchanged.
+- The header pill says "Quick fix" for small.
 
 ## Files
-- `consortium-rs/src/app.rs` — snapshot for Plan/Critique turns.
-- `consortium-rs/src/conductor.rs` — prompts.
+- `consortium-rs/src/conductor.rs` — `SIZE:` in the Plan prompt; `plan_size()` parser.
+- `consortium-rs/src/app.rs` — Planning → Building when small.
 
 ## Tests
-- Live: plan for the to-do project names the real function (`complete`) and the off-by-one.
+- Unit: parsing SIZE lines.
+- Live: the to-do bug is sized small and goes plan → build → code review, faster than before.

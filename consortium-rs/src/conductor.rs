@@ -373,14 +373,23 @@ fn cue_text(chat: &Chat, cue: Cue, code: &str) -> Option<String> {
             "(Moderator: keep the discussion going. Respond to the other participants' latest points, \
              or reply {SILENCE} if you have nothing to add.)"
         ),
-        Cue::Plan => "(Moderator: you're the driver. Before writing any code, propose a short plan for the human's \
+        Cue::Plan => with_code(
+            "(Moderator: you're the driver. Before writing any code, propose a short plan for the human's \
              latest request: the approach, the key choices and why, and the files you'd create or change. \
-             Under 250 words. Don't write the code yet: the others will review the plan first.)"
-            .into(),
-        Cue::Critique => format!(
-            "(Moderator: review {driver}'s latest plan, on your own. If you would sign off on it as it is, \
-             reply with exactly {APPROVE} and nothing else. Otherwise list only concrete, numbered points: \
-             what to change, why, and what you'd do instead. No praise, no style nits, at most 4 points.)"
+             Base it on the code as it is: name the real functions and files involved, and if a file that \
+             matters isn't shown below, READ it first. Under 250 words. Don't write the code yet: the others \
+             will review the plan first.)"
+                .into(),
+            code,
+        ),
+        Cue::Critique => with_code(
+            format!(
+                "(Moderator: review {driver}'s latest plan, on your own, against the code as it is. If you would \
+                 sign off on it as it is, reply with exactly {APPROVE} and nothing else. Otherwise list only \
+                 concrete, numbered points: what to change, why, and what you'd do instead. No praise, no style \
+                 nits, at most 4 points.)"
+            ),
+            code,
         ),
         Cue::Respond => "(Moderator: answer each reviewer's points: adopt it, or keep your approach and say why \
              in one sentence. Then give the updated plan briefly. Finish with this block, leaving out lines \
@@ -1154,7 +1163,7 @@ mod live_build {
         // One reply, with the app's lookup loop. Commands run without asking here.
         let mut reply = async |chat: &Chat, me: &Participant, cue: Cue| -> (String, Vec<String>, Vec<String>) {
             let files = crate::project::list_files(&root);
-            let code = if matches!(cue, Cue::Build | Cue::ReviewCode | Cue::Fix) { crate::project::snapshot(&root) } else { String::new() };
+            let code = if matches!(cue, Cue::Plan | Cue::Critique | Cue::Build | Cue::ReviewCode | Cue::Fix) { crate::project::snapshot(&root) } else { String::new() };
             let base = build_request(chat, me, "Brett", "", cue, &files, &code);
             let mut extra: Vec<Turn> = Vec::new();
             let mut saved = Vec::new();
@@ -1209,6 +1218,9 @@ mod live_build {
 
         let (plan, _, looked) = reply(&chat, &driver, Cue::Plan).await;
         println!("===== PLAN ({:.0?}) looked {looked:?}\n{plan}\n", started.elapsed());
+        if std::env::var("PLAN_ONLY").is_ok() {
+            return;
+        }
         chat.messages.push(msg(as_model(&driver), Some(Stage::Plan), plan, vec![]));
         let (crit, _, _) = reply(&chat, &reviewer, Cue::Critique).await;
         let approved = approval(&crit).is_some();
