@@ -79,3 +79,6 @@ xAI accepts `reasoning_effort` (low/medium/high) on grok-4.7, and leaving it out
 ## Reviewers prove bugs with a script; the driver may refuse a wrong proof (2026-12-11)
 A reviewer's claim becomes a runnable check (PROOF) that the app runs after the fix, so "fixed" is measured, not asserted. The driver can decline a PROOF with a one-line reason, because a reviewer can be wrong too (seen live: a PROOF demanding output nobody asked for). One extra round only, so a disagreement surfaces instead of looping.
 
+## Models' commands run in a write sandbox; Brett's Run doesn't (2026-12-11)
+Asking models to stay inside the project wasn't enough (ninth audit: a copy to /tmp). macOS sandbox-exec enforces it: read anywhere (toolchains, docs), write only in the project, system temp and toolchain caches. Brett's own Run button is real use, so it runs unsandboxed with the real home and saves.
+

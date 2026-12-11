@@ -6,6 +6,14 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — #59 models' commands can't write outside the project
+- Every command a model runs (RUN, the checks, PROOFs) now runs under macOS `sandbox-exec`: it can read anything but write only inside the project, the per-user system temp folders, and the toolchains' caches (~/.cargo, ~/.rustup, ~/.npm, ~/.cache, ~/Library/Caches). Paths go in as profile parameters, never spliced in. A refused write gets a hint in the result: only inside the project; use $TMPDIR.
+- Found while testing: zsh puts here-document temp files in TMPPREFIX (/tmp/zsh), not TMPDIR, so the sandbox broke heredocs; TMPPREFIX now points at the scratch folder too.
+- Correction to #62: the Run button went through the same function, so it was also getting the project home for Godot. Brett's Run now runs plainly: no sandbox, real home, normal TMPDIR.
+- Checked: cargo build/test and the Godot flow test pass inside the sandbox; writes to /tmp and ~ are refused; a full review→fix flow ran normally.
+- Tested: outside write refused + hint, inside write works, heredocs work; live multi-line script; 54 pass; app launches.
+- Next: #37 cost per step (token counts from each provider).
+
 ### 2026-12-11 — eleventh audit (Rust todo CLI from scratch)
 - 66 s from an empty folder to a working, tested CLI; Grok ran three edge scripts before approving. Close to Claude Code / Codex on time now. Gaps: the reviewer's checks are discarded (#65); tests come from the same model as the code (#66).
 - Next: #59 commands writing outside the project.

@@ -2836,7 +2836,7 @@ impl App {
                         self.panel_tab = PanelTab::Terminal;
                         let stream = iced::stream::channel(64, async move |mut tx: futures::channel::mpsc::Sender<ProjectRun>| {
                             let mut live = tx.clone();
-                            let r = project::run_command_for(folder, cmd, None, move |chunk| {
+                            let r = project::run_command_for(folder, cmd, None, false, move |chunk| {
                                 let _ = live.try_send(ProjectRun::Output(chunk));
                             })
                             .await;

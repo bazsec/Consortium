@@ -1684,7 +1684,7 @@ pub async fn run_command(root: std::path::PathBuf, cmd: String) -> RunResult {
 
 /// Runs a command, handing each piece of output to `on_output` as it arrives.
 pub async fn run_command_live(root: std::path::PathBuf, cmd: String, on_output: impl FnMut(String)) -> RunResult {
-    run_command_for(root, cmd, Some(RUN_TIMEOUT), on_output).await
+    run_command_for(root, cmd, Some(RUN_TIMEOUT), true, on_output).await
 }
 
 /// Like `run_command_live`, with a time limit of its own (None: until it ends
@@ -1710,6 +1710,8 @@ pub async fn run_command_for(
     root: std::path::PathBuf,
     cmd: String,
     limit: Option<std::time::Duration>,
+    // A model's command: sandboxed, with Godot saves kept in the project. Brett's own Run is neither.
+    model: bool,
     mut on_output: impl FnMut(String),
 ) -> RunResult {
     use tokio::io::AsyncReadExt;
@@ -1721,11 +1723,15 @@ pub async fn run_command_for(
     let scratch = root.join(".consortium/tmp").join(backup_stamp("run"));
     let _ = std::fs::create_dir_all(&scratch);
     let _clear = ClearDir(scratch.clone());
-    let child = tokio::process::Command::new("/bin/zsh")
-        .arg("-lc")
-        .arg(format!("{{ {}{cmd}\n}} 2>&1", godot_home_prefix(&root, &cmd)))
+    let home = if model { godot_home_prefix(&root, &cmd) } else { String::new() };
+    let script = format!("{{ {home}{cmd}\n}} 2>&1");
+    let mut shell = if model { sandboxed(&root, &script) } else { plain_shell(&script) };
+    if model {
+        // zsh makes here-document files under TMPPREFIX (default /tmp/zsh), not TMPDIR.
+        shell.env("TMPDIR", &scratch).env("TMPPREFIX", scratch.join("zsh"));
+    }
+    let child = shell
         .current_dir(&root)
-        .env("TMPDIR", &scratch)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
@@ -1786,7 +1792,52 @@ pub fn run_report(cmd: &str, r: &RunResult) -> String {
         (None, _) => "didn't finish".to_string(),
     };
     let output = if r.output.trim().is_empty() { "(no output)" } else { r.output.trim_end() };
-    format!("RUN `{cmd}` ({status}):\n````\n{output}\n````")
+    let hint = if r.code != Some(0) && output.to_lowercase().contains("operation not permitted") {
+        "\n(App: commands can only write inside the project folder, plus the toolchains' own caches. Put scratch \
+         files in $TMPDIR, which is inside the project.)"
+    } else {
+        ""
+    };
+    format!("RUN `{cmd}` ({status}):\n````\n{output}\n````{hint}")
+}
+
+/// Models' commands may write only inside the project, the system's per-user temp folders and the
+/// toolchains' caches; they can read anything. Paths come in as parameters, never spliced in.
+const SANDBOX: &str = r#"(version 1)
+(allow default)
+(deny file-write*)
+(allow file-write*
+  (subpath (param "PROJECT"))
+  (subpath "/dev")
+  (subpath "/private/var/folders")
+  (subpath (string-append (param "HOME") "/.cargo"))
+  (subpath (string-append (param "HOME") "/.rustup"))
+  (subpath (string-append (param "HOME") "/.npm"))
+  (subpath (string-append (param "HOME") "/.cache"))
+  (subpath (string-append (param "HOME") "/Library/Caches")))"#;
+
+/// A login zsh running `script`, as Brett's own Run does.
+fn plain_shell(script: &str) -> tokio::process::Command {
+    let mut c = tokio::process::Command::new("/bin/zsh");
+    c.arg("-lc").arg(script);
+    c
+}
+
+/// A login zsh running `script` in the project, inside the write sandbox when macOS has one.
+fn sandboxed(root: &Path, script: &str) -> tokio::process::Command {
+    let exec = Path::new("/usr/bin/sandbox-exec");
+    let home = std::env::var("HOME").unwrap_or_default();
+    let project = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let mut c = if exec.exists() && !home.is_empty() {
+        let mut c = tokio::process::Command::new(exec);
+        c.arg("-p").arg(SANDBOX).arg("-D").arg(format!("PROJECT={}", project.display()));
+        c.arg("-D").arg(format!("HOME={home}")).arg("/bin/zsh");
+        c
+    } else {
+        tokio::process::Command::new("/bin/zsh")
+    };
+    c.arg("-lc").arg(script);
+    c
 }
 
 #[cfg(test)]
@@ -1947,6 +1998,16 @@ mod tests {
     async fn commands_get_a_scratch_folder_inside_the_project() {
         let root = std::env::temp_dir().join(format!("consortium-scratch-{}", crate::data::new_id()));
         std::fs::create_dir_all(&root).unwrap();
+        // Here-documents still work inside the sandbox.
+        let r = run_command(root.clone(), "cat <<'X'\nheredoc ok\nX".into()).await;
+        assert!(r.output.contains("heredoc ok"), "{}", r.output);
+        // Writes outside the project are refused, with a hint; inside works.
+        let outside = std::path::PathBuf::from(format!("/private/tmp/consortium-outside-{}", std::process::id()));
+        let r = run_command(root.clone(), format!("echo x > '{}'; echo y > inside.txt", outside.display())).await;
+        assert!(!outside.exists(), "wrote outside: {}", r.output);
+        assert!(root.join("inside.txt").exists(), "{}", r.output);
+        let r = run_command(root.clone(), format!("echo x > '{}'", outside.display())).await;
+        assert!(run_report("x", &r).contains("only write inside the project"), "{}", r.output);
         // Godot runs get a home inside the project; other commands keep the real one.
         let r = run_command(root.clone(), "echo godot $HOME".into()).await;
         assert!(r.output.contains(".consortium/home"), "{}", r.output);

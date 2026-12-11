@@ -1,13 +1,13 @@
-# Plan: #59 Commands can't write outside the project
+# Plan: #37 Cost per step
 
 ## Goal
-A model's RUN command can't change files outside the project folder (it may read anywhere it needs, e.g. toolchains).
+Each step shows roughly what it cost, next to how long it took ("Review · 22s · $0.01").
 
 ## Approach
-- macOS `sandbox-exec` with a profile: allow everything, deny file writes except under the project, the system temp folders the tools need, and caches the toolchains use (~/.cargo, ~/.rustup, ~/Library/Caches, npm/pip caches).
-- Run every model command through it (not the Run button, which is Brett's own).
-- When a write is denied, the error says so plainly, so the model learns to use $TMPDIR.
-- If sandbox-exec is missing, run as now.
+- Ask each provider's stream for token usage (OpenAI-style `stream_options.include_usage`; Anthropic message_start/message_delta usage; Gemini usageMetadata).
+- Add the tokens of every round of a reply (lookups included) and price them from the model list's prices (price_in / price_out per million) where known.
+- Store on the message; show when known.
 
 ## Tests
-- Unit: a command writing to a file outside the project fails and the file isn't created; writing inside works; cargo still builds.
+- Unit: usage parsing per provider; cost from tokens and prices; formatting.
+- Live: one small call per provider prints its usage.
