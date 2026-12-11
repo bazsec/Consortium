@@ -5,6 +5,14 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — #30 ideas: building together (Brett's request)
+- Reviewers can now pitch **one idea per round** (a feature, a better approach, polish), as an `IDEA:` line, even alongside an approval. They see the ideas already on the list, so they don't repeat them. Ideas never count as problems, so they don't trigger fix rounds or blocks.
+- The driver sees up to 3 waiting ideas when it plans, answers, builds or fixes, and decides each: `now` (logged as an Adopted decision, credited to the reviewer), `later` (comes back at the next plan) or `no` with a reason.
+- In the chat, a pitched idea shows under the reviewer's message with its status. The Decisions tab lists all ideas, with **Build next** (puts it in the message box for you to send) and **×** (drop it).
+- Tested: unit tests for parsing pitches and verdicts. Live: Grok approved a snake-game plan and pitched "wait for the first arrow key before the snake moves"; ChatGPT took it (`IDEA 1: now`) and folded it into the plan.
+- Not yet checked on screen.
+- Next: #29, a Run button for the project.
+
 ### 2026-12-11 — #26 earlier rounds stay visible
 - When a reply looks something up and carries on, what it said before (minus file blocks and lookup lines) now stays above its latest text, in a muted column, folded to ~280 characters with "Show more". Models still only see the final text.
 - Decision logged: Gemini stays off (Brett, 2026-12-11).

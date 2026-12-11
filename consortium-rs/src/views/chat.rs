@@ -404,7 +404,11 @@ fn message_view<'a>(app: &'a App, chat: &'a Chat, m: &'a ChatMessage, p: Pal) ->
             if !m.content.is_empty() {
                 line = line.push(text(truncate(&m.content, 120)).size(13).color(p.faint));
             }
-            container(line).padding(Padding { left: 5.0, ..Default::default() }).into()
+            let mut col = column![line].spacing(6);
+            if let Some(chip) = idea_chip(chat, m, p) {
+                col = col.push(container(chip).padding(Padding { left: 30.0, ..Default::default() }));
+            }
+            container(col).padding(Padding { left: 5.0, ..Default::default() }).into()
         }
         Author::Model { provider, model_id, name, color } => {
             let color = style::avatar(*color);
@@ -493,6 +497,9 @@ fn message_view<'a>(app: &'a App, chat: &'a Chat, m: &'a ChatMessage, p: Pal) ->
             body = body.push(content);
             if !m.files.is_empty() {
                 body = body.push(written_files(m, app.is_busy(&chat.id), p));
+            }
+            if let Some(chip) = idea_chip(chat, m, p) {
+                body = body.push(chip);
             }
             let decided: Vec<_> = chat.project.decisions.iter().filter(|d| d.source == m.id).collect();
             if !decided.is_empty() {
@@ -979,4 +986,35 @@ fn earlier_rounds<'a>(m: &'a ChatMessage, open: bool, p: Pal) -> Element<'a, Mes
     container(col)
         .padding(iced::Padding { left: 12.0, ..Default::default() })
         .into()
+}
+
+/// The idea a reviewer pitched in this message, and where it stands.
+fn idea_chip<'a>(chat: &'a Chat, m: &ChatMessage, p: Pal) -> Option<Element<'a, Message>> {
+    let idea = chat.project.ideas.iter().find(|i| i.source == m.id)?;
+    let tint = idea_color(idea.status, p);
+    let mut line = row![
+        style::icon(Icon::Sparkles, 13.0, tint),
+        text("Idea").size(12).font(SEMIBOLD).color(tint),
+        text(&idea.text).size(13).color(p.text).width(Length::Fill),
+    ]
+    .spacing(7)
+    .align_y(Alignment::Center);
+    if idea.status != crate::data::IdeaStatus::Open {
+        line = line.push(
+            container(text(idea.status.label()).size(10.5).font(SEMIBOLD))
+                .padding([1, 7])
+                .style(style::badge(Color { a: 0.16, ..tint }, tint)),
+        );
+    }
+    Some(container(line).padding([6, 10]).style(style::panel(p, 10.0)).into())
+}
+
+pub fn idea_color(status: crate::data::IdeaStatus, p: Pal) -> Color {
+    use crate::data::IdeaStatus;
+    match status {
+        IdeaStatus::Open => Color::from_rgb8(0xb0, 0x8c, 0xf0),
+        IdeaStatus::Taken => super::project::verdict_color(crate::data::Verdict::Adopted, p),
+        IdeaStatus::Later => Color::from_rgb8(0x4f, 0x9d, 0xe8),
+        IdeaStatus::Declined => p.faint,
+    }
 }

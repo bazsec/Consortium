@@ -31,3 +31,6 @@ Read-only and syntax-check commands (ls, cat, grep, find without -exec/-delete, 
 ## Gemini stays off (2026-12-11)
 Brett's Gemini API key is on Google's free tier ("limit: 0" for the newest models), and AI Pro doesn't cover API use. Brett chose to leave Gemini switched off rather than add billing or a fallback. Code mode tests use ChatGPT, Grok and the others.
 
+## Reviewers pitch ideas, the driver decides (2026-12-11)
+Brett wants the non-driving models to help build, not just check. To keep it from swamping the driver: each reviewer gets at most one idea per round, sees the existing list, and ideas are separate from problems, so they never cause fix rounds. The driver decides each idea (now / later / no) in one line, and is asked about at most 3 at once. Ideas saved for later come back when the next round is planned. The human can promote any idea with Build next, or drop it.
+

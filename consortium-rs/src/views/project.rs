@@ -29,7 +29,7 @@ pub fn view<'a>(app: &'a App, chat: &'a Chat, p: Pal) -> Element<'a, Message> {
 
             let tabs = row([
                 (PanelTab::Files, "Files", app.files.len()),
-                (PanelTab::Decisions, "Decisions", chat.project.decisions.len()),
+                (PanelTab::Decisions, "Decisions", chat.project.decisions.len() + chat.project.ideas.len()),
                 (PanelTab::Terminal, "Terminal", app.terminal.get(&chat.id).map_or(0, Vec::len)),
             ]
             .map(|(tab, label, n)| {
@@ -310,6 +310,20 @@ fn terminal<'a>(app: &'a App, chat: &'a Chat, p: Pal) -> Element<'a, Message> {
 }
 
 fn decisions<'a>(chat: &'a Chat, p: Pal) -> Element<'a, Message> {
+    if !chat.project.ideas.is_empty() {
+        let ideas = column(chat.project.ideas.iter().enumerate().rev().map(|(i, idea)| idea_row(i, idea, p))).spacing(6);
+        let mut col = column![
+            text("Ideas").size(12).font(SEMIBOLD).color(p.muted),
+            ideas,
+        ]
+        .spacing(8);
+        if !chat.project.decisions.is_empty() {
+            col = col
+                .push(text("Decisions").size(12).font(SEMIBOLD).color(p.muted))
+                .push(column(chat.project.decisions.iter().rev().map(|d| decision(d, p))).spacing(8));
+        }
+        return scrollable(col).height(Length::Fill).style(style::scroller(p)).into();
+    }
     if chat.project.decisions.is_empty() {
         return container(
             text("Nothing decided yet. When the models settle a point, or you pick between two options, it's logged here.")
@@ -323,6 +337,42 @@ fn decisions<'a>(chat: &'a Chat, p: Pal) -> Element<'a, Message> {
         .height(Length::Fill)
         .style(style::scroller(p))
         .into()
+}
+
+fn idea_row<'a>(index: usize, idea: &'a crate::data::Idea, p: Pal) -> Element<'a, Message> {
+    use crate::app::IdeaAction;
+    use crate::data::IdeaStatus;
+    let tint = super::chat::idea_color(idea.status, p);
+    let mut head = row![
+        container(text(idea.status.label()).size(10.5).font(SEMIBOLD))
+            .padding([1, 7])
+            .style(style::badge(Color { a: 0.16, ..tint }, tint)),
+        text(&idea.by).size(11.5).color(p.faint),
+        space::horizontal(),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+    if idea.status != IdeaStatus::Taken {
+        head = head.push(
+            button(text("Build next").size(11.5))
+                .padding([2, 8])
+                .style(style::ghost(p))
+                .on_press(Message::Idea(index, IdeaAction::BuildNext)),
+        );
+    }
+    if matches!(idea.status, IdeaStatus::Open | IdeaStatus::Later) {
+        head = head.push(
+            button(style::icon(Icon::X, 11.0, p.faint))
+                .padding(4)
+                .style(style::ghost(p))
+                .on_press(Message::Idea(index, IdeaAction::Drop)),
+        );
+    }
+    let mut col = column![head, text(&idea.text).size(13).color(p.text)].spacing(4);
+    if !idea.why.is_empty() {
+        col = col.push(text(&idea.why).size(12).color(p.faint));
+    }
+    container(col).padding([8, 10]).width(Length::Fill).style(style::panel(p, 10.0)).into()
 }
 
 pub fn verdict_color(v: Verdict, p: Pal) -> Color {

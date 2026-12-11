@@ -706,6 +706,47 @@ pub struct Decision {
     pub source: String,
 }
 
+/// Where a reviewer's idea stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum IdeaStatus {
+    /// Pitched; the driver hasn't decided.
+    #[default]
+    Open,
+    /// The driver is building it.
+    Taken,
+    /// Good, but not now.
+    Later,
+    /// The driver turned it down.
+    Declined,
+}
+
+impl IdeaStatus {
+    pub fn label(self) -> &'static str {
+        match self {
+            IdeaStatus::Open => "New",
+            IdeaStatus::Taken => "Taken",
+            IdeaStatus::Later => "For later",
+            IdeaStatus::Declined => "Declined",
+        }
+    }
+}
+
+/// Something a reviewer thinks would make the project better, beyond the plan.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Idea {
+    pub text: String,
+    pub by: String,
+    #[serde(default)]
+    pub status: IdeaStatus,
+    /// The driver's reason, when it declines or defers.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub why: String,
+    /// The message it was pitched in.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source: String,
+    pub at: i64,
+}
+
 /// A disagreement the driver couldn't settle: the human picks.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Question {
@@ -728,6 +769,9 @@ pub struct Project {
     /// Commands the human chose to "always allow" ("cargo test").
     #[serde(default)]
     pub allowed: Vec<String>,
+    /// Ideas the reviewers pitched, in order; numbered from 1 for the models.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ideas: Vec<Idea>,
     /// Reviewers still blocking the code after the fix rounds: (who, why).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub blocked: Vec<(String, String)>,

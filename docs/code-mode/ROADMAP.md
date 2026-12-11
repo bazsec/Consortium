@@ -41,6 +41,12 @@ Status: todo / doing / done. Each item has a one-line test for "done".
 | 23 | Snapshot sends up to 90 KB of code on every build/review turn, even for tiny changes | todo | Build/review turns send the changed files plus a file list; the rest is READ on demand |
 | 24 | Reviewers in parallel each re-read the same files (cost) | todo | Lookups are cached per step and shared across reviewers |
 
+## Asked for by Brett
+
+| # | Item | Status | Done when |
+|---|------|--------|-----------|
+| 30 | Reviewers suggest features and improvements, not just problems, without swamping the driver | done | Reviewers pitch at most one idea per round; the driver takes it now, saves it for later or declines; ideas are listed with their status |
+
 ## Found in audit (2026-12-11, second)
 
 | # | Item | Status | Done when |

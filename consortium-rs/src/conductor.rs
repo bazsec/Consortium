@@ -1,7 +1,7 @@
 //! Turn-taking: who answers, what each model sees, and cleaning up replies.
 
 use crate::api::{ChatRequest, Role, Turn};
-use crate::data::{Author, Chat, Decision, ModelKind, Participant, Question, Stage, Verdict, Workspace};
+use crate::data::{Author, Chat, Decision, Idea, IdeaStatus, ModelKind, Participant, Question, Stage, Verdict, Workspace};
 
 pub const SILENCE: &str = "[SILENCE]";
 pub const APPROVE: &str = "[APPROVE]";
@@ -211,7 +211,123 @@ fn verify_note(chat: &Chat) -> String {
     )
 }
 
+/// Most open ideas the driver is asked about at once.
+const MAX_IDEAS_ASKED: usize = 3;
+
+/// Ideas waiting on the driver, numbered as in `Project.ideas`.
+fn pending_ideas(chat: &Chat, cue: Cue) -> Vec<(usize, &Idea)> {
+    chat.project
+        .ideas
+        .iter()
+        .enumerate()
+        .filter(|(_, i)| i.status == IdeaStatus::Open || (cue == Cue::Plan && i.status == IdeaStatus::Later))
+        .map(|(n, i)| (n + 1, i))
+        .take(MAX_IDEAS_ASKED)
+        .collect()
+}
+
+/// What the models are told about ideas at this cue, if anything.
+fn ideas_note(chat: &Chat, cue: Cue) -> String {
+    match cue {
+        Cue::Critique | Cue::ReviewCode => {
+            let known: Vec<String> = chat
+                .project
+                .ideas
+                .iter()
+                .filter(|i| i.status != IdeaStatus::Declined)
+                .map(|i| format!("- {} ({})", i.text, i.by))
+                .collect();
+            let mut note = format!(
+                "\n\nYou're also building this together, not just checking it. If you see one idea that would make \
+                 the project clearly better for the person using it (a feature, a better approach, polish they'd \
+                 notice), add it as the very last line: `IDEA: <one sentence>`. At most one, only if it's really \
+                 worth it, and it's fine to have none. It can follow {APPROVE}. Ideas don't count as problems.",
+            );
+            if !known.is_empty() {
+                note.push_str(&format!(
+                    " Ideas already on the list (don't repeat them):\n{}",
+                    known.join("\n")
+                ));
+            }
+            note
+        }
+        Cue::Plan | Cue::Respond | Cue::Build | Cue::Fix => {
+            let pending = pending_ideas(chat, cue);
+            if pending.is_empty() {
+                return String::new();
+            }
+            let list: Vec<String> = pending.iter().map(|(n, i)| format!("{n}. {} ({})", i.text, i.by)).collect();
+            format!(
+                "\n\nIdeas from the team, beyond the plan:\n{}\nYou decide. Take an idea now only if it fits this \
+                 step and doesn't put the plan at risk; otherwise save it for later or turn it down. Say which on \
+                 its own line, one per idea: `IDEA <n>: now`, `IDEA <n>: later - <why>` or `IDEA <n>: no - <why>`.",
+                list.join("\n")
+            )
+        }
+        _ => String::new(),
+    }
+}
+
+/// A reviewer's reply without its `IDEA:` line, and the idea.
+pub fn split_idea(text: &str) -> (String, Option<String>) {
+    let mut idea = None;
+    let mut kept = Vec::new();
+    let mut fence = false;
+    for line in text.lines() {
+        let t = line.trim();
+        if t.starts_with("```") {
+            fence = !fence;
+        }
+        let bare = t.trim_start_matches(['-', '*', '>', ' ', '`']).trim_end_matches(['`', '*']);
+        if !fence && bare.len() > 5 && bare[..5].eq_ignore_ascii_case("IDEA:") {
+            let pitch = bare[5..].trim().trim_start_matches('*').trim();
+            if !pitch.is_empty() {
+                idea = Some(pitch.to_string());
+                continue;
+            }
+        }
+        kept.push(line);
+    }
+    (kept.join("\n").trim().to_string(), idea)
+}
+
+/// The driver's `IDEA <n>: now|later|no - why` lines: the reply without
+/// them, and (idea number, status, reason).
+pub fn idea_verdicts(text: &str) -> (String, Vec<(usize, IdeaStatus, String)>) {
+    let mut out = Vec::new();
+    let mut kept = Vec::new();
+    for line in text.lines() {
+        let bare = line.trim().trim_start_matches(['-', '*', '>', ' ', '`']).trim_end_matches(['`', '*']);
+        let parsed = (|| {
+            let rest = bare.get(..5).filter(|p| p.eq_ignore_ascii_case("IDEA ")).map(|_| &bare[5..])?;
+            let (num, rest) = rest.split_once(':')?;
+            let n: usize = num.trim().trim_start_matches('#').parse().ok()?;
+            let rest = rest.trim().trim_start_matches('*').trim();
+            let word: String = rest.chars().take_while(|c| c.is_alphabetic()).collect();
+            let status = match word.to_lowercase().as_str() {
+                "now" | "yes" | "take" | "taken" => IdeaStatus::Taken,
+                "later" => IdeaStatus::Later,
+                "no" | "decline" | "declined" => IdeaStatus::Declined,
+                _ => return None,
+            };
+            let why = rest[word.len()..].trim_start_matches([' ', '-', '—', '–', ':', ',', '.']).trim().to_string();
+            Some((n, status, why))
+        })();
+        match parsed {
+            Some(v) => out.push(v),
+            None => kept.push(line),
+        }
+    }
+    (kept.join("\n").trim().to_string(), out)
+}
+
 fn cue_note(chat: &Chat, cue: Cue, code: &str) -> Option<String> {
+    let note = cue_text(chat, cue, code)?;
+    let ideas = ideas_note(chat, cue);
+    Some(if ideas.is_empty() { note } else { format!("{note}{ideas}") })
+}
+
+fn cue_text(chat: &Chat, cue: Cue, code: &str) -> Option<String> {
     let driver = chat.driver().map(|d| d.name.clone()).unwrap_or_else(|| "the driver".into());
     Some(match cue {
         Cue::Reply => return None,
@@ -605,6 +721,27 @@ mod tests {
         let (_, d, q) = parse_response("**DECISIONS:**\n- **ADOPTED:** fewer files | Grok", 1);
         assert_eq!(d[0].text, "fewer files");
         assert!(q.is_none());
+    }
+
+    #[test]
+    fn ideas() {
+        let (rest, idea) = split_idea("[APPROVE]\nIDEA: Add a high-score table saved in localStorage.");
+        assert_eq!(rest, "[APPROVE]");
+        assert_eq!(approval(&rest).as_deref(), Some(""));
+        assert_eq!(idea.as_deref(), Some("Add a high-score table saved in localStorage."));
+        let (rest, idea) = split_idea("1. Fix the import.\n\n**IDEA:** Sound effects on eating.");
+        assert_eq!(rest, "1. Fix the import.");
+        assert_eq!(idea.as_deref(), Some("Sound effects on eating."));
+        assert_eq!(split_idea("```\nIDEA: in code\n```").1, None);
+
+        let (rest, v) = idea_verdicts("Built the board.\nIDEA 1: now\n- IDEA 2: later - after the menu exists\nIDEA 3: no — out of scope");
+        assert_eq!(rest, "Built the board.");
+        assert_eq!(v, vec![
+            (1, IdeaStatus::Taken, String::new()),
+            (2, IdeaStatus::Later, "after the menu exists".into()),
+            (3, IdeaStatus::Declined, "out of scope".into()),
+        ]);
+        assert!(idea_verdicts("IDEA 1: maybe").1.is_empty());
     }
 
     #[test]
@@ -1110,5 +1247,52 @@ mod live_build {
         let review = final_text(&text);
         println!("===== REVIEW\n{review}\n===== blocks: {}", blocking(&review).is_some());
         assert!(blocking(&review).is_some(), "broken code wasn't blocked");
+    }
+
+    /// cargo test live_ideas -- --ignored --nocapture
+    #[tokio::test]
+    #[ignore]
+    async fn live_ideas() {
+        let s = crate::data::Store::open().load_settings();
+        let part = |provider, id: &str, name: &str| Participant {
+            provider, effort: Effort::Low, model_id: id.into(), name: name.into(),
+            kind: ModelKind::Chat, vision: true, enabled: true, color: 0,
+        };
+        let driver = part(Provider::OpenAI, "gpt-6.2-astra", "ChatGPT");
+        let reviewer = part(Provider::Xai, "grok-4.7", "Grok");
+        let mut chat = Chat::new(vec![driver.clone(), reviewer.clone()]);
+        chat.workspace = Workspace::Code;
+        let as_model = |p: &Participant| Author::Model { provider: p.provider, model_id: p.model_id.clone(), name: p.name.clone(), color: 0 };
+        let msg = |author, stage, content: &str| ChatMessage {
+            id: crate::data::new_id(), author, content: content.into(), images: vec![], timestamp: 0, error: false, pending: false,
+            stage, files: vec![], looked: vec![], earlier: vec![], changes: vec![], undone: false,
+        };
+        let ask = async |chat: &Chat, me: &Participant, cue: Cue| -> String {
+            let mut req = build_request(chat, me, "Brett", "", cue, &[], "");
+            req.max_tokens = Some(6000);
+            use futures::StreamExt;
+            let mut text = String::new();
+            let mut stream = std::pin::pin!(crate::api::stream_chat(me.provider, s.key(me.provider).to_string(), me.model_id.clone(), req));
+            while let Some(ev) = stream.next().await {
+                match ev {
+                    crate::api::StreamEvent::Delta(d) => text.push_str(&d),
+                    crate::api::StreamEvent::Done => break,
+                    crate::api::StreamEvent::Failed(e) => panic!("{e}"),
+                }
+            }
+            text
+        };
+        chat.messages.push(msg(Author::User, None, "Build a small snake game for the browser."));
+        chat.messages.push(msg(as_model(&driver), Some(Stage::Plan), "index.html with a canvas; snake.js holds pure game logic (move, grow, collide, place food); arrow keys steer; score shown above the board; game over screen with restart. Tests in snake.test.js with node:test."));
+        let crit = ask(&chat, &reviewer, Cue::Critique).await;
+        let (rest, idea) = split_idea(&final_text(&crit));
+        println!("===== CRITIQUE\n{rest}\n===== IDEA: {idea:?}");
+        let idea_text = idea.clone().unwrap_or_else(|| "Keep a best score in localStorage and show it beside the score.".into());
+        chat.project.ideas.push(Idea { text: idea_text, by: "Grok".into(), status: IdeaStatus::Open, why: String::new(), source: String::new(), at: 0 });
+        chat.messages.push(msg(as_model(&reviewer), Some(if approval(&rest).is_some() { Stage::Approve } else { Stage::Critique }), &rest));
+        let resp = ask(&chat, &driver, Cue::Respond).await;
+        let (_, calls) = idea_verdicts(&resp);
+        println!("===== RESPONSE\n{}\n===== CALLS: {calls:?}", final_text(&resp));
+        assert!(!calls.is_empty(), "the driver didn't decide on the idea");
     }
 }

@@ -162,6 +162,15 @@ enum RunEvent {
     Done(Vec<(String, project::RunResult)>),
 }
 
+/// What the human can do with an idea.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IdeaAction {
+    /// Put it in the composer as the next request.
+    BuildNext,
+    /// Take it off the list.
+    Drop,
+}
+
 /// What to do about code the reviewers still block.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BlockChoice {
@@ -351,6 +360,8 @@ pub enum Message {
     AllowRun(Allow),
     /// Roll back this reply's file changes and every later reply's.
     Undo(String),
+    /// The human acts on a reviewer's idea (its index in the project's list).
+    Idea(usize, IdeaAction),
     /// Show or fold a reply's earlier rounds.
     ToggleEarlier(String),
     /// The human's answer when reviewers still block the code.
@@ -1293,6 +1304,8 @@ impl App {
         }
         let mut decisions = Vec::new();
         let mut question = None;
+        let mut pitched: Option<String> = None;
+        let mut idea_calls: Vec<(usize, data::IdeaStatus, String)> = Vec::new();
         let folder = self
             .running
             .get(message_id)
@@ -1315,6 +1328,17 @@ impl App {
                     question = q;
                 }
                 message.content = conductor::final_text(&raw);
+                // The driver's calls on the team's ideas (they may sit after its decisions block).
+                if matches!(message.stage, Some(Stage::Plan | Stage::Response | Stage::Build | Stage::Fix)) {
+                    idea_calls = conductor::idea_verdicts(&raw).1;
+                    message.content = conductor::idea_verdicts(&message.content).0;
+                }
+                // A reviewer's idea, kept apart from its verdict.
+                if matches!(message.stage, Some(Stage::Critique | Stage::CodeReview)) {
+                    let (rest, idea) = conductor::split_idea(&message.content);
+                    message.content = rest;
+                    pitched = idea;
+                }
                 if matches!(message.stage, Some(Stage::Build | Stage::Fix)) {
                     let (prose, files, cut) = project::parse_files(&message.content);
                     let mut notes = Vec::new();
@@ -1374,7 +1398,44 @@ impl App {
             None => false,
         };
         let final_content = message.content.clone();
+        let author = match &message.author {
+            Author::Model { name, .. } => name.clone(),
+            Author::User => String::new(),
+        };
         self.running.remove(message_id);
+        if (pitched.is_some() || !idea_calls.is_empty())
+            && let Some(chat) = self.chat_mut(&chat_id)
+        {
+            if let Some(text) = pitched {
+                chat.project.ideas.push(data::Idea {
+                    text,
+                    by: author.clone(),
+                    status: data::IdeaStatus::Open,
+                    why: String::new(),
+                    source: message_id.to_string(),
+                    at: data::now(),
+                });
+            }
+            for (n, status, why) in idea_calls {
+                let Some(idea) = chat.project.ideas.get_mut(n.wrapping_sub(1)) else { continue };
+                // Only ideas still waiting on the driver (or saved for later) can be decided.
+                if !matches!(idea.status, data::IdeaStatus::Open | data::IdeaStatus::Later) {
+                    continue;
+                }
+                idea.status = status;
+                idea.why = why.clone();
+                if status == data::IdeaStatus::Taken {
+                    chat.project.decisions.push(Decision {
+                        verdict: Verdict::Adopted,
+                        text: idea.text.clone(),
+                        by: idea.by.clone(),
+                        why,
+                        at: data::now(),
+                        source: message_id.to_string(),
+                    });
+                }
+            }
+        }
         if wrote_files {
             self.refresh_files();
         }
@@ -2055,6 +2116,28 @@ impl App {
                     c.project.question = None;
                 }
                 Task::batch([operation::snap_to_end(MESSAGES_SCROLL), self.begin_step(&id, Step::Critiquing)])
+            }
+            Message::Idea(index, action) => {
+                let Some(id) = self.current.clone() else { return Task::none() };
+                let Some(c) = self.chat_mut(&id) else { return Task::none() };
+                let Some(idea) = c.project.ideas.get_mut(index) else { return Task::none() };
+                match action {
+                    IdeaAction::BuildNext => {
+                        let request = format!("Let's build {}'s idea next: {}", idea.by, idea.text);
+                        // Sending it is the human's call; the driver decides nothing more about it.
+                        idea.status = data::IdeaStatus::Taken;
+                        idea.why = "You asked for it".into();
+                        self.save_chat(&id);
+                        self.composer = text_editor::Content::with_text(&request);
+                        operation::focus(COMPOSER)
+                    }
+                    IdeaAction::Drop => {
+                        idea.status = data::IdeaStatus::Declined;
+                        idea.why = "You dropped it".into();
+                        self.save_chat(&id);
+                        Task::none()
+                    }
+                }
             }
             Message::ToggleEarlier(id) => {
                 if !self.expanded.remove(&id) {
