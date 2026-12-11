@@ -39,6 +39,8 @@ Status: todo / doing / done. Each item has a one-line test for "done".
 | 62 | Game tests write save files outside the project (Godot user://) | done | Tests are told to use a test-only save path; the Godot check runs with a project-local user data dir |
 | 63 | A reviewer that finds a bug doesn't prove it | done | A blocking reviewer adds a failing test (red); the fix must make it pass (green) |
 | 64 | A PROOF isn't confirmed to fail before the fix (reviewers skip running it) | done | The app runs each PROOF right after the review; one that already passes is flagged as not proving anything and isn't sent to the fix |
+| 65 | A reviewer's passing edge checks are thrown away | todo | After an approval, the scripts the reviewer ran that passed are offered to the driver, who turns the useful ones into tests |
+| 66 | Tests are written by the same model that writes the code | todo | For a new build, a reviewer writes acceptance tests from the plan first; the driver's build must pass them |
 | 60 | A reviewer's IDEA that names a flaw is lost after approval | todo | Offer it as a one-click follow-up fix |
 | 56 | Rust games aren't captured for vision reviewers | todo | A macroquad/Bevy window is captured (e.g. screencapture of its window) and shown like Godot's |
 | 52 | Ambiguities the driver resolves alone (eighth audit: "shortest" vs the example) | done | When the plan states an interpretation, reviewers say if they'd read it differently; a split asks Brett one question |

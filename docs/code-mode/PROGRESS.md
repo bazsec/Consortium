@@ -6,6 +6,10 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — eleventh audit (Rust todo CLI from scratch)
+- 66 s from an empty folder to a working, tested CLI; Grok ran three edge scripts before approving. Close to Claude Code / Codex on time now. Gaps: the reviewer's checks are discarded (#65); tests come from the same model as the code (#66).
+- Next: #59 commands writing outside the project.
+
 ### 2026-12-11 — #64 each PROOF is seen to fail first
 - When a code review contains PROOF scripts, the app runs them right away on the code as reviewed (same permission rules as RUN) and gives the results back to the reviewer, who then gives its final review: a PROOF that passed proves nothing and is dropped or rewritten. Only the final review's PROOFs are rerun after the fix (earlier rounds are kept for display only).
 - Live, median project: PROOF exit 1 at review (red), exit 0 after ChatGPT's fix (green); the CLI prints 3.0 / 3.0. Review 17 s, fix 14 s, 31 s in all.

@@ -1,13 +1,13 @@
-# Plan: #64 Confirm each PROOF fails before the fix
+# Plan: #59 Commands can't write outside the project
 
 ## Goal
-A PROOF only proves something if it fails on the code as reviewed. The app checks that right after the review.
+A model's RUN command can't change files outside the project folder (it may read anywhere it needs, e.g. toolchains).
 
 ## Approach
-- When a code review round ends with objections, run each PROOF (same permission rules) before the fix starts.
-- A PROOF that already passes: noted in the chat as "doesn't fail now, so it proves nothing", and left out of the post-fix run.
-- Failing ones (red) are noted and passed to the fix as before.
+- macOS `sandbox-exec` with a profile: allow everything, deny file writes except under the project, the system temp folders the tools need, and caches the toolchains use (~/.cargo, ~/.rustup, ~/Library/Caches, npm/pip caches).
+- Run every model command through it (not the Run button, which is Brett's own).
+- When a write is denied, the error says so plainly, so the model learns to use $TMPDIR.
+- If sandbox-exec is missing, run as now.
 
 ## Tests
-- Unit: choosing which proofs go on (only the red ones).
-- Live: the median project again.
+- Unit: a command writing to a file outside the project fails and the file isn't created; writing inside works; cargo still builds.

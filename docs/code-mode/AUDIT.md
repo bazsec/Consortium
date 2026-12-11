@@ -120,3 +120,17 @@ Method: the whole pipeline run live (`live_full_flow`) on an **existing** Python
 
 **Multi-model idea:** (#63) when a reviewer blocks with a bug, it also writes the failing test (it found the bug, so it knows the case); the driver's fix must turn that test green. Red-then-green across two models.
 
+## Eleventh audit (2026-12-11): Rust todo CLI from scratch
+
+**Task:** empty folder: "a command line todo app in Rust (add, list, done, remove), kept in todos.json, with tests". ChatGPT drives, Grok (now at Low effort) reviews.
+
+**Result:** 66 s in all (plan 8 s, critique 6 s, build 30 s, review 22 s). Cargo project with 3 integration tests; `cargo test` passes. Grok approved the plan, then before approving the code ran three edge scripts of its own in $TMPDIR: quotes in the text, an empty todos.json, and "01" as a number. No bugs, so no PROOF.
+
+**By hand:** add/list/done/remove and the error paths (unknown number, no arguments: message + exit 1) all behave.
+
+**Against Claude Code / Codex:** about the same time now (the tenth audit's 11–16 minutes was the effort bug), and the reviewer's independent edge checks are something a single agent doesn't do by default. Still behind on: the reviewer's checks vanish after the review (a single agent would usually keep them as tests), and nothing has been verified in the real app's UI since v012 (computer use isn't set up).
+
+**Gaps / ideas:**
+- #65: a reviewer's edge scripts that pass are thrown away. Offer them to the driver as regression tests to keep.
+- #66 (multi-model): for a from-scratch build, a reviewer writes acceptance tests from the agreed plan before the driver builds, without seeing the code; the build has to pass tests it didn't write.
+
