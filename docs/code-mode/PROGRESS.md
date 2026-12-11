@@ -5,6 +5,12 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — #10 commit approved builds
+- When reviewers approve a build in a project that's a git repository, a card offers **Commit to git: "<the request>"** with the files the team wrote since your last message. One click commits exactly those files (your own changes and anything already staged stay out), never pushes. `.consortium/` is added to the repo's local exclude list so it never shows as a change. A new message or "Not now" drops the offer.
+- The Files tab lists the five latest commits under the files.
+- Tested: in real temporary repos, only the team's file is committed, the human's file stays uncommitted, unsafe paths are skipped, the log reads back; the offer collects the right files and shortens the message. 39 pass; app launches. Not seen on screen.
+- Next: #48 (git for new projects).
+
 ### 2026-12-11 — #19 compact streaming builds
 - While a Build or Fix reply streams, each finished file shows as "✓ Wrote `index.html` (40 lines)" or "✓ Edited `app.js`", and the one in progress as "Writing `style.css`… 12 lines so far". The prose around them streams as before; lookup lines are hidden. When the reply finishes, the usual written-files list takes over.
 - Closed #9: the notes files from #31 (PLAN, PROGRESS, PROJECT) cover it.

@@ -25,7 +25,7 @@ Status: todo / doing / done. Each item has a one-line test for "done".
 | 7 | Readable diff view for every change | done | Each saved file shows +/− lines in the chat |
 | 8 | Reviewers check the diff and test results, and can block | done | A reviewer's "block" stops the step and the reason is shown |
 | 9 | The models keep PLAN.md and TODO.md in the user's project | done (#31 notes) | After a build, the project's TODO.md reflects what's done and what's next |
-| 10 | Git integration: commit per milestone, diff since last commit | todo | A milestone ends with a commit the human approved |
+| 10 | Git integration: commit per milestone, diff since last commit | done (commit; diff since commit is #48) | A milestone ends with a commit the human approved |
 | 11 | Context management for large projects (relevant files, summaries) | todo | A 200-file project builds without hitting token limits |
 | 12 | Live "what the agent is doing now" status and a Stop that halts everything | todo | Stop mid-build leaves no half-written files and no running commands |
 | 13 | Long tasks: milestone after milestone with pause/steer/approve | todo | "Keep building" runs until NEXT: nothing, pausing for approval between milestones |
@@ -91,4 +91,5 @@ Status: todo / doing / done. Each item has a one-line test for "done".
 | 45 | Grok as reviewer sometimes only announces ("I'll read the plan…") and never asks or decides, even after the nudge | done | Such a reply is retried once with a fresh, shorter request; if it still has no verdict, it's marked "no review" and doesn't count as points or approval |
 | 46 | PLAY and screenshots share one browser profile, so saved data leaks between runs | done | Each run gets a fresh profile (deleted after), so every check starts like a first visit |
 | 47 | Reviewers don't see the driver's PLAY results | done | The latest PLAY logs go to reviewers with the command results, so they can build on the driver's evidence or challenge it |
+| 48 | New projects aren't git repos, so they never get the commit offer; no "changes since last commit" view | todo | New projects can start with `git init` (a setting, on by default); the Files tab can show what changed since the last commit |
 

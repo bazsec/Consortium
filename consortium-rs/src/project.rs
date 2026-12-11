@@ -198,6 +198,72 @@ pub fn compact_stream(raw: &str) -> String {
     out.join("\n")
 }
 
+/// Runs git in the project folder; stdout on success, stderr on failure.
+fn git(root: &Path, args: &[&str]) -> Result<String, String> {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("couldn't run git: {e}"))?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    } else {
+        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+    }
+}
+
+/// Whether the project folder is the top of a git repository.
+pub fn is_git_repo(root: &Path) -> bool {
+    root.join(".git").exists()
+        && git(root, &["rev-parse", "--show-toplevel"]).is_ok_and(|top| {
+            let top = std::path::PathBuf::from(top.trim());
+            top.canonicalize().ok() == root.canonicalize().ok()
+        })
+}
+
+/// Commits exactly these project files (nothing else that's staged or
+/// changed), keeping the app's own .consortium folder out of git. Returns
+/// the short commit id.
+pub fn commit_paths(root: &Path, paths: &[String], message: &str) -> Result<String, String> {
+    if !is_git_repo(root) {
+        return Err("the project folder isn't a git repository".into());
+    }
+    // A local-only ignore for the app's folder, so it never shows up as a change.
+    let exclude = root.join(".git/info/exclude");
+    let current = std::fs::read_to_string(&exclude).unwrap_or_default();
+    if !current.lines().any(|l| l.trim() == ".consortium/") {
+        let _ = std::fs::create_dir_all(root.join(".git/info"));
+        let _ = std::fs::write(&exclude, format!("{}{}.consortium/\n", current, if current.is_empty() || current.ends_with('\n') { "" } else { "\n" }));
+    }
+    let paths: Vec<&str> = paths.iter().map(String::as_str).filter(|p| safe_rel(p).is_some()).collect();
+    if paths.is_empty() {
+        return Err("no files to commit".into());
+    }
+    let mut add = vec!["add", "-A", "--"];
+    add.extend(paths.iter());
+    git(root, &add)?;
+    let mut commit = vec!["commit", "-q", "-m", message, "--"];
+    commit.extend(paths.iter());
+    git(root, &commit)?;
+    Ok(git(root, &["rev-parse", "--short", "HEAD"])?.trim().to_string())
+}
+
+/// The latest commits: (short id, subject, how long ago).
+pub fn git_log(root: &Path, n: usize) -> Vec<(String, String, String)> {
+    let count = format!("-{n}");
+    git(root, &["log", &count, "--format=%h%x1f%s%x1f%cr"])
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| {
+            let mut parts = l.split('\u{1f}');
+            Some((parts.next()?.to_string(), parts.next()?.to_string(), parts.next()?.to_string()))
+        })
+        .collect()
+}
+
 /// A safe relative path inside the project, or None.
 fn safe_rel(rel: &str) -> Option<std::path::PathBuf> {
     let rel = rel.trim().trim_start_matches("./");
@@ -1426,6 +1492,36 @@ mod tests {
         let (label, result) = play(root.clone(), std::env::var("SCRIPT").expect("SCRIPT")).await;
         println!("{label}\n{result}");
         assert!(std::fs::read_dir(root.join(".consortium/play")).unwrap().next().is_none(), "test page left behind");
+    }
+
+    #[test]
+    fn commits_only_the_teams_files() {
+        let root = std::env::temp_dir().join(format!("consortium-git-{}", crate::data::new_id()));
+        std::fs::create_dir_all(&root).unwrap();
+        assert!(!is_git_repo(&root));
+        assert!(commit_paths(&root, &["a.txt".into()], "x").is_err());
+        let g = |args: &[&str]| git(&root, args).unwrap();
+        g(&["init", "-q"]);
+        g(&["config", "user.email", "test@example.com"]);
+        g(&["config", "user.name", "Test"]);
+        std::fs::write(root.join("a.txt"), "team").unwrap();
+        std::fs::write(root.join("mine.txt"), "the human's own work").unwrap();
+        std::fs::create_dir_all(root.join(".consortium")).unwrap();
+        std::fs::write(root.join(".consortium/x"), "app").unwrap();
+        assert!(is_git_repo(&root));
+        let id = commit_paths(&root, &["a.txt".into(), "../evil".into()], "Add a").unwrap();
+        assert!(!id.is_empty());
+        let files = g(&["show", "--name-only", "--format=", "HEAD"]);
+        assert_eq!(files.trim(), "a.txt");
+        let status = g(&["status", "--porcelain"]);
+        assert!(status.contains("mine.txt") && !status.contains(".consortium"), "{status}");
+        let log = git_log(&root, 5);
+        assert_eq!(log.len(), 1);
+        assert_eq!(log[0].1, "Add a");
+        // A subfolder of another repo isn't its own repo.
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        assert!(!is_git_repo(&root.join("sub")));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

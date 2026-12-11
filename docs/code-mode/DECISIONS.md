@@ -58,3 +58,6 @@ Stopping a step to take a new message throws away work in progress. Instead, a n
 ## PLAY runs a script, not a browser session (2026-12-11)
 Codex and Claude Code drive a browser step by step, one tool call per click. A single script per lookup is cheaper and fits the text protocol every provider understands: the model writes what a tester would do, the app runs it in one go and reports back. A throwaway page with a `<base>` tag means the project is never touched, so it needs no permission prompt.
 
+## Commits are offered, never automatic, and never pushed (2026-12-11)
+Codex and Claude Code commit when asked. A commit is something Brett owns, so the app offers one after the reviewers approve, names exactly which files go in, and leaves anything else in the working tree alone. Pushing is left to Brett.
+

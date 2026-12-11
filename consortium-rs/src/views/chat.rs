@@ -31,6 +31,9 @@ pub fn view(app: &App, p: Pal) -> Element<'_, Message> {
         if code && !chat.project.blocked.is_empty() {
             list = list.push(block_card(&chat.project.blocked, busy, p));
         }
+        if let Some(offer) = app.commit_offers.get(&chat.id).filter(|_| code) {
+            list = list.push(commit_card(offer, busy, p));
+        }
         if let Some(run) = app.permission.get(&chat.id).and_then(|q| q.front()) {
             list = list.push(permission_card(run, chat, p));
         }
@@ -988,6 +991,40 @@ fn permission_card<'a>(run: &'a crate::app::PendingRun, chat: &'a Chat, p: Pal) 
 }
 
 /// Reviewers still block the code after the fix rounds: the human decides.
+/// After an approved build in a git project: commit the team's files.
+fn commit_card<'a>(offer: &'a crate::app::CommitOffer, busy: bool, p: Pal) -> Element<'a, Message> {
+    let files = if offer.paths.len() <= 4 {
+        offer.paths.join(", ")
+    } else {
+        format!("{}, and {} more", offer.paths[..3].join(", "), offer.paths.len() - 3)
+    };
+    container(
+        row![
+            style::icon(Icon::Check, 15.0, p.accent),
+            column![
+                text(format!("Commit to git: \u{201c}{}\u{201d}", truncate(&offer.message, 80))).size(13.5).font(SEMIBOLD).color(p.text),
+                text(files).size(12).color(p.faint),
+            ]
+            .spacing(2)
+            .width(Length::Fill),
+            button(text("Commit").size(13).font(SEMIBOLD))
+                .padding([7, 14])
+                .style(style::primary(p))
+                .on_press_maybe((!busy).then_some(Message::Commit)),
+            button(text("Not now").size(13)).padding([7, 12]).style(style::ghost(p)).on_press(Message::SkipCommit),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center),
+    )
+    .padding([12, 16])
+    .style(move |_| container::Style {
+        background: Some(p.surface.into()),
+        border: iced::Border { color: p.border, width: 1.0, radius: 14.0.into() },
+        ..Default::default()
+    })
+    .into()
+}
+
 fn block_card<'a>(blocked: &'a [(String, String)], busy: bool, p: Pal) -> Element<'a, Message> {
     use crate::app::BlockChoice;
     let reasons = column(blocked.iter().map(|(who, why)| {

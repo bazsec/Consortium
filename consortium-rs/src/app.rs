@@ -137,6 +137,13 @@ struct Lookups {
     pressed: bool,
 }
 
+/// An approved build's files, ready to commit in the project's git repo.
+#[derive(Debug, Clone)]
+pub struct CommitOffer {
+    pub paths: Vec<String>,
+    pub message: String,
+}
+
 /// Commands a reply asked to run, waiting for the human's OK or running.
 #[derive(Debug, Clone)]
 pub struct PendingRun {
@@ -295,6 +302,8 @@ pub struct App {
     lookups: HashMap<String, Lookups>, // message id -> lookups so far
     /// Notes the human sent while the team was working, not yet seen by a model.
     pub notes: HashMap<String, Vec<String>>,
+    /// Approved builds waiting to be committed (chat id).
+    pub commit_offers: HashMap<String, CommitOffer>,
     /// What each reply's PLAY scripts found (message id → script and report), for its reviewers.
     play_reports: HashMap<String, Vec<String>>,
     /// Replies whose PLAY scripts are running (message id → chat id).
@@ -322,6 +331,8 @@ pub struct App {
 
     /// Code mode panel for the current chat.
     pub files: Vec<String>,
+    /// The project's latest git commits (short id, subject, when), if it's a repo.
+    pub commits: Vec<(String, String, String)>,
     files_for: Option<PathBuf>,
     pub panel_tab: PanelTab,
     pub updater: Updater,
@@ -392,6 +403,10 @@ pub enum Message {
     Idea(usize, IdeaAction),
     /// A screenshot of the built page is ready (or couldn't be taken): review the code.
     Shot { chat_id: String, message_id: String, path: Option<std::path::PathBuf> },
+    /// Commit the approved build's files to git.
+    Commit,
+    /// Leave the approved build uncommitted.
+    SkipCommit,
     /// Take back a note queued for the team.
     DropNote(usize),
     /// Give a reviewer (participant key) a focus.
@@ -498,10 +513,12 @@ impl App {
             notes: HashMap::new(),
             playing: HashMap::new(),
             play_reports: HashMap::new(),
+            commit_offers: HashMap::new(),
             permission: HashMap::new(),
             commands: HashMap::new(),
             terminal: HashMap::new(),
             files: Vec::new(),
+            commits: Vec::new(),
             files_for: None,
             panel_tab: PanelTab::default(),
             updater: Updater::Idle,
@@ -572,11 +589,19 @@ impl App {
             self.files_for = folder;
             self.preview = None;
             self.diff_view = None;
+            self.refresh_commits();
         }
     }
 
     fn refresh_files(&mut self) {
         self.files = self.files_for.as_deref().map(project::list_files).unwrap_or_default();
+    }
+
+    fn refresh_commits(&mut self) {
+        self.commits = match self.files_for.as_deref() {
+            Some(f) if project::is_git_repo(f) => project::git_log(f, 5),
+            _ => Vec::new(),
+        };
     }
 
     /// Looks a model up by its "provider:id" key.
@@ -917,8 +942,9 @@ impl App {
 
         let images = std::mem::take(&mut self.attachments);
         self.composer = text_editor::Content::new();
+        // A new message supersedes an open question or block (and an offer to commit).
+        self.commit_offers.remove(&chat_id);
         let Some(chat) = self.chat_mut(&chat_id) else { return Task::none() };
-        // A new message supersedes an open question or block.
         chat.project.question = None;
         chat.project.blocked.clear();
         chat.project.quick = false;
@@ -1212,6 +1238,10 @@ impl App {
                     *self.fix_rounds.entry(chat_id.to_string()).or_default() += 1;
                     self.begin_step(chat_id, Step::Fixing)
                 } else {
+                    // Approved: in a git project, offer to commit what the team wrote.
+                    if let Some(offer) = commit_offer(chat) {
+                        self.commit_offers.insert(chat_id.to_string(), offer);
+                    }
                     self.end_review(chat_id)
                 }
             }
@@ -2533,6 +2563,24 @@ impl App {
                 self.save_chat(&chat_id);
                 self.begin_step(&chat_id, Step::CodeReviewing)
             }
+            Message::Commit => {
+                let Some(id) = self.current.clone() else { return Task::none() };
+                let Some(offer) = self.commit_offers.remove(&id) else { return Task::none() };
+                let Some(folder) = self.current_chat().and_then(|c| c.project.folder.clone()) else { return Task::none() };
+                match project::commit_paths(&folder, &offer.paths, &offer.message) {
+                    Ok(hash) => {
+                        self.refresh_commits();
+                        self.notify(format!("Committed {hash}: {}", crate::views::truncate(&offer.message, 60)))
+                    }
+                    Err(e) => self.notify(format!("Couldn't commit: {e}")),
+                }
+            }
+            Message::SkipCommit => {
+                if let Some(id) = self.current.clone() {
+                    self.commit_offers.remove(&id);
+                }
+                Task::none()
+            }
             Message::DropNote(i) => {
                 if let Some(id) = self.current.clone()
                     && let Some(notes) = self.notes.get_mut(&id)
@@ -3449,6 +3497,44 @@ mod live {
     }
 }
 
+/// What an approved build would commit: the files the team wrote since the
+/// human's last message, if the project is a git repository.
+fn commit_offer(chat: &Chat) -> Option<CommitOffer> {
+    let folder = chat.project.folder.as_ref()?;
+    let since = chat.messages.iter().rposition(|m| matches!(m.author, Author::User))?;
+    let request = chat.messages[since].content.lines().find(|l| !l.trim().is_empty())?.trim().to_string();
+    let mut paths: Vec<String> = Vec::new();
+    for m in &chat.messages[since..] {
+        if matches!(m.stage, Some(Stage::Build | Stage::Fix)) && !m.error && !m.undone {
+            for f in &m.files {
+                if !paths.contains(f) {
+                    paths.push(f.clone());
+                }
+            }
+        }
+    }
+    if paths.is_empty() || !project::is_git_repo(folder) {
+        return None;
+    }
+    let mut message: String = request.chars().take(72).collect();
+    if request.chars().count() > 72 {
+        message = format!("{}…", message.trim_end());
+    }
+    Some(CommitOffer { paths, message })
+}
+
+#[cfg(test)]
+impl ChatMessage {
+    fn with_author(mut self, author: Author) -> Self {
+        self.author = author;
+        self
+    }
+    fn with_content(mut self, content: &str) -> Self {
+        self.content = content.into();
+        self
+    }
+}
+
 /// A message from the human, as sent mid-step.
 fn user_note(text: String) -> ChatMessage {
     ChatMessage {
@@ -3466,6 +3552,35 @@ fn user_note(text: String) -> ChatMessage {
         shot: None,
         changes: Vec::new(),
         undone: false,
+    }
+}
+
+#[cfg(test)]
+mod commit_offers {
+    use super::*;
+
+    #[test]
+    fn offers_the_approved_builds_files() {
+        let root = std::env::temp_dir().join(format!("consortium-offer-{}", data::new_id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut chat = Chat::new(Vec::new());
+        chat.workspace = Workspace::Code;
+        chat.project.folder = Some(root.clone());
+        let msg = |author, stage, files: Vec<&str>| ChatMessage { files: files.into_iter().map(String::from).collect(), stage, ..user_note(String::new()) }
+            .with_author(author);
+        let model = Author::Model { provider: data::Provider::OpenAI, model_id: "m".into(), name: "M".into(), color: 0 };
+        chat.messages.push(msg(Author::User, None, vec![]).with_content("Old request"));
+        chat.messages.push(msg(model.clone(), Some(Stage::Build), vec!["old.js"]));
+        chat.messages.push(msg(Author::User, None, vec![]).with_content("Add a best score: remember the best result between visits, and show it under the board please"));
+        chat.messages.push(msg(model.clone(), Some(Stage::Build), vec!["game.js", "ui.js"]));
+        chat.messages.push(msg(model.clone(), Some(Stage::Fix), vec!["ui.js", "index.html"]));
+        // Not a repo: no offer.
+        assert!(commit_offer(&chat).is_none());
+        std::process::Command::new("git").arg("-C").arg(&root).args(["init", "-q"]).status().unwrap();
+        let offer = commit_offer(&chat).unwrap();
+        assert_eq!(offer.paths, vec!["game.js", "ui.js", "index.html"]);
+        assert!(offer.message.starts_with("Add a best score") && offer.message.ends_with('…') && offer.message.chars().count() <= 73);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
 

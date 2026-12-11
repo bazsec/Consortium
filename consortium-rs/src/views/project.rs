@@ -158,10 +158,32 @@ fn files<'a>(app: &'a App, p: Pal) -> Element<'a, Message> {
             .on_press(Message::OpenFile(rel.clone()))
             .into()
         }))
-        .spacing(1),
+        .spacing(1)
+        .push(if app.commits.is_empty() { Element::from(space::vertical().height(0)) } else { commits(app, p) }),
     )
     .height(Length::Fill)
     .style(style::scroller(p))
+    .into()
+}
+
+/// The project's latest git commits, under its files.
+fn commits<'a>(app: &'a App, p: Pal) -> Element<'a, Message> {
+    column(
+        std::iter::once(text("Recent commits").size(12).font(SEMIBOLD).color(p.muted).into()).chain(app.commits.iter().map(
+            |(id, subject, when)| {
+                row![
+                    text(id).size(11.5).font(Font::MONOSPACE).color(p.faint),
+                    text(truncate(subject, 44)).size(12.5).color(p.text).width(Length::Fill).wrapping(text::Wrapping::None),
+                    text(when).size(11).color(p.faint),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center)
+                .into()
+            },
+        )),
+    )
+    .spacing(5)
+    .padding(iced::Padding { top: 18.0, left: 8.0, right: 8.0, bottom: 4.0 })
     .into()
 }
 
