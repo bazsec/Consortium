@@ -6,6 +6,15 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — #63 reviewers prove bugs (PROOF scripts)
+- A code reviewer raising a bug it can show now adds `PROOF:` + a ```sh block that fails until the bug is fixed (one per bug, only that bug). When the fix turn finishes, the app runs every PROOF from that review round (same permission rules as RUN); results go back to the driver once, who fixes what still fails or says in one line why a PROOF is wrong.
+- Live (planted median bug, harness started at the review with the new BUILT_AS mode):
+  - First run: Grok's PROOF bundled the sort bug with a wrong "mode line" demand (from stale notes I'd left in the folder); after the fix the PROOF still failed, and the driver declined the wrong part with a reason. That led to "one PROOF per bug, only what was asked".
+  - Also found: a loose header took `3.0` for a file name and saved a file called `3.0`. Fixed: a file extension must contain a letter.
+  - Clean rerun: one focused PROOF; fix sorted the input; PROOF exit 0 after the fix; no stray files.
+- Tested: PROOF parsing (bold, glued, ignores "DISPROOF:" and inline text); numbers aren't paths; 54 pass.
+- Next: #64 run each PROOF right after the review to confirm it fails.
+
 ### 2026-12-11 — #62 Godot runs keep their saves inside the project
 - Any command the models run that calls Godot (the check, their tests, their own scripts) now gets `HOME` set to `.consortium/home` in the project, so `user://` saves land there instead of the player's real save folder. HOME is set after the login profile loads, so PATH still comes from the real home; other commands are untouched. Screenshots do the same. The Run button keeps the real home, since that's real play.
 - Checked: Godot reports its user folder under `.consortium/home` with HOME set; the platformer's flow test passes that way; the real save file wasn't touched.

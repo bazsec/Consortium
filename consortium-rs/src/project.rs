@@ -138,6 +138,8 @@ fn looks_like_path(t: &str) -> bool {
         && !stem.is_empty()
         && (1..=6).contains(&ext.len())
         && ext.chars().all(|c| c.is_ascii_alphanumeric())
+        // "3.0" or "v1.2" is a number, not a file: the extension needs a letter.
+        && ext.chars().any(|c| c.is_ascii_alphabetic())
         && t.chars().all(|c| c.is_alphanumeric() || "/._-".contains(c))
 }
 
@@ -1933,6 +1935,7 @@ mod tests {
         assert_eq!(parse_lookups(glued), vec![Lookup::Run("echo hi".into())]);
         assert_eq!(strip_lookups(glued), "I'm running a few cases.");
         assert!(parse_lookups("We should RERUN:\n```sh\necho no\n```").is_empty());
+        assert!(!looks_like_path("3.0") && !looks_like_path("1.25") && looks_like_path("main.rs") && looks_like_path("a.mp3"));
         assert!(lone_heredoc("python3 - << 'PY'"));
         assert!(lone_heredoc("cat <<EOF > x.txt"));
         assert!(!lone_heredoc("grep x <<< \"$s\""));

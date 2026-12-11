@@ -547,7 +547,11 @@ fn cue_text(chat: &Chat, cue: Cue, code: &str) -> Option<String> {
                  worth fixing, list at most 4 numbered problems, each naming the file and what to change. If it \
                  must not be kept as it is (it doesn't run, it breaks what worked, it does something unsafe, or it \
                  ignores the plan), start your reply with {BLOCK}, then the numbered reasons. Block only for \
-                 serious problems. No praise, no style nits. And if something surprising has no reason given \
+                 serious problems. No praise, no style nits. For a bug you can show by running something, prove \
+                 it: under that problem put a line `PROOF:` then a ```sh block, a short script that fails (exits \
+                 non-zero) now and passes once it's fixed, with scratch files in $TMPDIR. One PROOF per bug, \
+                 testing only that bug and only what was asked for, never a whole expected output. RUN it yourself first \
+                 to be sure it fails. After the fix the app runs every PROOF, and {driver} must make them pass. And if something surprising has no reason given \
                  (an unexplained change, an odd choice) and its answer would change your verdict, don't guess and \
                  don't tell {driver} to \"verify\" it: your whole reply can be one line, `ASK: <question>`, and \
                  {driver}'s answer comes back to you before you decide.)",
@@ -582,7 +586,8 @@ fn cue_text(chat: &Chat, cue: Cue, code: &str) -> Option<String> {
         Cue::Fix => with_code(
             format!(
                 "(Moderator: fix what the code reviewers found. For each point, one line: fixed, or not and why. \
-                 Then write the files you change. {FILE_FORMAT}{verify} End with the `COMMIT:` and `NEXT:` lines as before.)",
+                 Then write the files you change. {FILE_FORMAT}{verify} A reviewer's PROOF script must pass after \
+                 your fix; the app runs each one when you finish. End with the `COMMIT:` and `NEXT:` lines as before.)",
                 verify = verify_note(chat),
             ),
             code,
@@ -877,6 +882,55 @@ pub fn answer_request(
     req.max_tokens = Some(2000);
     req
 }
+
+/// The scripts a review gave as `PROOF:` + a fenced block: each fails until its bug is fixed.
+pub fn proofs(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut lines = text.lines();
+    while let Some(line) = lines.next() {
+        let t = line.trim().trim_matches(['*', '`', ' ', '#']);
+        let Some(before) = t.strip_suffix("PROOF:") else { continue };
+        if before.ends_with(|c: char| c.is_alphanumeric() || c == '_') {
+            continue;
+        }
+        let Some(open) = lines.by_ref().find(|l| !l.trim().is_empty()) else { break };
+        if !open.trim_start().starts_with("```") {
+            continue;
+        }
+        let script: Vec<&str> = lines.by_ref().take_while(|l| !l.trim_start().starts_with("```")).collect();
+        let script = script.join("\n").trim().to_string();
+        if !script.is_empty() && out.len() < 4 {
+            out.push(script);
+        }
+    }
+    out
+}
+
+/// The PROOF scripts in the code reviews just before the latest fix.
+pub fn round_proofs(chat: &Chat) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for m in chat
+        .messages
+        .iter()
+        .rev()
+        .skip_while(|m| m.stage == Some(Stage::Fix) || m.error)
+        .take_while(|m| matches!(m.stage, Some(Stage::CodeReview | Stage::Approve | Stage::Block)) || m.error)
+        .filter(|m| matches!(m.stage, Some(Stage::CodeReview | Stage::Block)))
+    {
+        for p in proofs(&final_text(&m.content)) {
+            if !out.contains(&p) && out.len() < 4 {
+                out.push(p);
+            }
+        }
+    }
+    out
+}
+
+/// What the driver hears with the PROOF results after its fix.
+pub const PROOF_NOTE: &str = "(App: after your fix, the app ran the reviewers' PROOF scripts; results below. Each \
+must pass (exit 0). If one still fails, fix it now with FILE or EDIT blocks and RUN it again; if you're sure a \
+PROOF asks for something wrong, say why in one line instead. If they all pass, just repeat your `COMMIT:` and \
+`NEXT:` lines.)";
 
 /// The last push for a review that keeps announcing instead of deciding.
 pub const VERDICT_NOW: &str = "(App: no more looking. Decide now with what you have. Your reply must be exactly one \
@@ -1225,6 +1279,14 @@ mod tests {
             let labelled = label_unchecked(verdict);
             assert!(approval(&labelled).is_some() && labelled.contains("without running"), "{verdict}");
         }
+    }
+
+    #[test]
+    fn proof_scripts() {
+        let review = "[BLOCK]\n1. Start also jumps.\n**PROOF:**\n```sh\ngodot --script t.gd | grep -q PASS\n```\n2. Typo.\nSee the proof.PROOF:\n\n```bash\nexit 1\n```\nNo DISPROOF:\n```sh\nno\n```";
+        assert_eq!(proofs(review), vec!["godot --script t.gd | grep -q PASS".to_string(), "exit 1".to_string()]);
+        assert!(proofs("PROOF: it fails\n```sh\nx\n```").is_empty());
+        assert!(proofs("[APPROVE]").is_empty());
     }
 
     #[test]
@@ -1726,6 +1788,21 @@ mod live_build {
                     extra.push(Turn { role: Role::User, text: CHECK_FIRST.into(), images: vec![] });
                     continue;
                 }
+                if asked.is_empty() && cue == Cue::Fix && !extra.iter().any(|x| x.text.starts_with(PROOF_NOTE)) {
+                    let proofs = round_proofs(chat);
+                    if !proofs.is_empty() {
+                        let mut results = vec![PROOF_NOTE.to_string()];
+                        for cmd in &proofs {
+                            let r = crate::project::run_command(root.clone(), cmd.clone()).await;
+                            println!("   PROOF -> {:?}: {}", r.code, cmd.lines().next().unwrap_or(""));
+                            looked.push(format!("proof ({:?})", r.code));
+                            results.push(crate::project::run_report(cmd, &r));
+                        }
+                        extra.push(Turn { role: Role::Assistant, text: raw, images: vec![] });
+                        extra.push(Turn { role: Role::User, text: results.join("\n\n"), images: vec![] });
+                        continue;
+                    }
+                }
                 if asked.is_empty() {
                     println!("   [time] {:?} by {}: {:.0}s total, {:.0}s waiting on the model, {} chars out, {} rounds", cue, me.name, turn_started.elapsed().as_secs_f64(), model_secs, chars_out - chars_before, _round + 1);
                     return (prose, saved, looked);
@@ -1767,6 +1844,11 @@ mod live_build {
             ("(hit the lookup limit)".into(), saved, looked)
         };
 
+        // BUILT_AS="what the driver says it built": skip to the code review of the project as it is.
+        if let Ok(built) = std::env::var("BUILT_AS") {
+            chat.project.quick = true;
+            chat.messages.push(msg(as_model(&driver), Some(Stage::Build), built, vec![]));
+        } else {
         let (plan, _, looked) = reply(&chat, &driver, Cue::Plan).await;
         println!("===== PLAN ({:.0?}) looked {looked:?}\n{plan}\n", started.elapsed());
         if std::env::var("PLAN_ONLY").is_ok() {
@@ -1805,6 +1887,7 @@ mod live_build {
         let (build, files, looked) = reply(&chat, &driver, Cue::Build).await;
         println!("===== BUILD ({:.0?}) files {files:?} looked {looked:?}\n{build}\n", started.elapsed());
         chat.messages.push(msg(as_model(&driver), Some(Stage::Build), build, files));
+        }
         let (review, _, looked) = reply(&chat, &reviewer, Cue::ReviewCode).await;
         let ok = approval(&split_idea(&review).0).is_some();
         println!("===== CODE REVIEW approved={ok} looked {looked:?}\n{review}\n");

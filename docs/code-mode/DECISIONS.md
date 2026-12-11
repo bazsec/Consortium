@@ -76,3 +76,6 @@ Models often head code with `**path**` or a fence like ```` ```rust src/main.rs 
 ## Send effort to every provider that takes it (2026-12-11)
 xAI accepts `reasoning_effort` (low/medium/high) on grok-4.7, and leaving it out meant its slowest default: a 13-minute review. The app now sends each model's chosen effort to xAI too. Brett can set reviewers to Low for speed; Medium stays the default. Measured on one review: none 97 s, Low 23 s, Medium 65 s, High 124 s.
 
+## Reviewers prove bugs with a script; the driver may refuse a wrong proof (2026-12-11)
+A reviewer's claim becomes a runnable check (PROOF) that the app runs after the fix, so "fixed" is measured, not asserted. The driver can decline a PROOF with a one-line reason, because a reviewer can be wrong too (seen live: a PROOF demanding output nobody asked for). One extra round only, so a disagreement surfaces instead of looping.
+

@@ -137,6 +137,8 @@ struct Lookups {
     pressed: bool,
     /// A review already asked to check before approving.
     checked: bool,
+    /// A fix already had the reviewers' PROOF scripts run.
+    proved: bool,
 }
 
 /// How the open project relates to git.
@@ -1483,7 +1485,7 @@ impl App {
                     r.waiting.insert(id.clone());
                 }
                 if looks_up {
-                    self.lookups.insert(id.clone(), Lookups { cue, turns: Vec::new(), rounds: 0, nudged: false, pressed: false, checked: false });
+                    self.lookups.insert(id.clone(), Lookups { cue, turns: Vec::new(), rounds: 0, nudged: false, pressed: false, checked: false, proved: false });
                 }
                 self.activity.insert(id.clone(), (std::time::Instant::now(), Activity::Thinking));
                 id
@@ -1851,6 +1853,26 @@ impl App {
                 self.lookups.get_mut(message_id)?.checked = true;
                 self.running.remove(message_id);
                 return Some(self.carry_on(&chat_id, message_id, &key, raw, Vec::new(), vec![conductor::CHECK_FIRST.into()]));
+            }
+            // A fix is done: run the reviewers' PROOF scripts once; any that fail go back to the driver.
+            if l.cue == Cue::Fix && !l.proved {
+                let proofs = conductor::round_proofs(chat);
+                if !proofs.is_empty() {
+                    self.lookups.get_mut(message_id)?.proved = true;
+                    self.running.remove(message_id);
+                    let run = PendingRun {
+                        chat_id: chat_id.clone(),
+                        message_id: message_id.to_string(),
+                        key,
+                        name,
+                        folder,
+                        raw,
+                        labels: Vec::new(),
+                        results: vec![conductor::PROOF_NOTE.to_string()],
+                        commands: proofs,
+                    };
+                    return Some(self.dispatch_run(run, &allowed));
+                }
             }
             // A review that still only announces after the reminder: press once for a verdict.
             if l.nudged && !l.pressed && matches!(l.cue, Cue::Critique | Cue::ReviewCode) && conductor::only_announces(&raw) {

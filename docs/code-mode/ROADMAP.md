@@ -37,7 +37,8 @@ Status: todo / doing / done. Each item has a one-line test for "done".
 | 37 | No sense of time or cost per step | partly (time per step shown; cost not yet) | Each step shows how long it took and roughly what it cost |
 | 61 | Code mode is 3–5× slower than Claude Code or Codex (tenth audit: 11 minutes) | done (960 s → 203 s on the audit task) | Measure where time goes per step; cut the biggest (e.g. reviewer effort level, skipping the plan critique for medium changes, parallel reviewers) |
 | 62 | Game tests write save files outside the project (Godot user://) | done | Tests are told to use a test-only save path; the Godot check runs with a project-local user data dir |
-| 63 | A reviewer that finds a bug doesn't prove it | todo | A blocking reviewer adds a failing test (red); the fix must make it pass (green) |
+| 63 | A reviewer that finds a bug doesn't prove it | done (green check; red check is #64) | A blocking reviewer adds a failing test (red); the fix must make it pass (green) |
+| 64 | A PROOF isn't confirmed to fail before the fix (reviewers skip running it) | todo | The app runs each PROOF right after the review; one that already passes is flagged as not proving anything and isn't sent to the fix |
 | 60 | A reviewer's IDEA that names a flaw is lost after approval | todo | Offer it as a one-click follow-up fix |
 | 56 | Rust games aren't captured for vision reviewers | todo | A macroquad/Bevy window is captured (e.g. screencapture of its window) and shown like Godot's |
 | 52 | Ambiguities the driver resolves alone (eighth audit: "shortest" vs the example) | done | When the plan states an interpretation, reviewers say if they'd read it differently; a split asks Brett one question |
