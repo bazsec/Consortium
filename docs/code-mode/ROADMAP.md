@@ -34,6 +34,10 @@ Status: todo / doing / done. Each item has a one-line test for "done".
 | 57 | The driver's response sometimes leaves out the DECISIONS block, so adopted/kept points aren't recorded | done | A response with no block gets one reminder; the decisions list fills in |
 | 58 | RUN is one line, so multi-line scripts (heredocs) silently lose their body (ninth audit: most of a 7-minute review) | done | `RUN:` followed by a ```sh block runs the whole script; a heredoc on one RUN line gets a clear error |
 | 59 | Commands can write outside the project (ninth audit: copied to /tmp) | partly (scratch $TMPDIR inside the project, told to stay inside; not enforced) | Commands get a project scratch folder ($TMPDIR inside .consortium) and are told to stay in the project |
+| 37 | No sense of time or cost per step | todo | Each step shows how long it took and roughly what it cost |
+| 61 | Code mode is 3–5× slower than Claude Code or Codex (tenth audit: 11 minutes) | todo | Measure where time goes per step; cut the biggest (e.g. reviewer effort level, skipping the plan critique for medium changes, parallel reviewers) |
+| 62 | Game tests write save files outside the project (Godot user://) | todo | Tests are told to use a test-only save path; the Godot check runs with a project-local user data dir |
+| 63 | A reviewer that finds a bug doesn't prove it | todo | A blocking reviewer adds a failing test (red); the fix must make it pass (green) |
 | 60 | A reviewer's IDEA that names a flaw is lost after approval | todo | Offer it as a one-click follow-up fix |
 | 56 | Rust games aren't captured for vision reviewers | todo | A macroquad/Bevy window is captured (e.g. screencapture of its window) and shown like Godot's |
 | 52 | Ambiguities the driver resolves alone (eighth audit: "shortest" vs the example) | done | When the plan states an interpretation, reviewers say if they'd read it differently; a split asks Brett one question |
@@ -85,7 +89,6 @@ Status: todo / doing / done. Each item has a one-line test for "done".
 | 34 | When the driver can't get the check passing in 3 tries, it just reports failure | done | A reviewer takes the wheel for one fix attempt (a different model sees it fresh) |
 | 35 | The driver is picked by hand, with no record of who does well | done | A per-project scoreboard (builds approved first time, blocks, check passes) and a suggested driver |
 | 36 | Hard parts get one model's attempt | todo | "Two drafts": two models write the same piece; tests and reviewers pick one |
-| 37 | No sense of time or cost per step | todo | Each step shows how long it took and roughly what it cost |
 
 ## Found in audit (2026-12-11, fourth)
 

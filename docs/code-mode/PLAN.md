@@ -1,12 +1,12 @@
-# Plan: #57 Missing DECISIONS block
+# Plan: #37 Time (and rough cost) per step
 
 ## Goal
-When the driver answers a critique, what it adopted or kept is always recorded.
+Each step shows how long it took, so slow steps are visible to Brett and to me (#61).
 
 ## Approach
-- After a Respond turn, if the reply answers points but has no DECISIONS block (and no QUESTION), ask once for only the block.
-- Merge the block into the decisions list as usual.
+- Record when each reply starts and ends (it already has a timestamp; add a duration).
+- Show "· 2m 10s" next to the step label of each reply in Code mode.
+- Rough cost later (needs token counts per provider).
 
 ## Tests
-- Unit: detecting a response with no block.
-- Live: the downloads request's response gets its block.
+- Unit: duration formatting; duration stored when a reply finishes.

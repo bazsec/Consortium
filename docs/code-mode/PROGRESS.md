@@ -1,9 +1,14 @@
 # Progress
 
 ## Waiting on Brett
-- Nothing right now.
+- To let me check the new screens (scrolling, "Writing x…" builds, Run, screenshots) in the real app: open this Claude session in the desktop app on the Mac once and send a message from there; that sets up computer use. Until then, checks run through the test harness only.
+- Does code still land in the chat box with v012? A screenshot, or which model was driving, would show the format the parser still misses (#53).
 
 ## Log (newest first)
+
+### 2026-12-11 — tenth audit (changing the Godot game)
+- Double jump and per-level best times added to the platformer in 663 s; Grok caught two real input bugs, fixed with tests; the DECISIONS fill worked in the flow (3 entries). Gaps: speed (#61, with #37 moved up) and tests writing to Godot's user data folder (#62). Idea: reviewers prove bugs with failing tests (#63). Couldn't use the real app: computer use needs a one-time setup on the Mac (under Waiting on Brett).
+- Next: #37 time per step, the start of #61.
 
 ### 2026-12-11 — #57 missing DECISIONS block
 - When the driver's response to a critique has no DECISIONS block and no QUESTION, the app asks the driver on the side, in the background, for just the block and records what comes back. The response in the chat is left as it is (a follow-up turn would have folded it away), and the flow doesn't wait.

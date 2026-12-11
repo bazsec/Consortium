@@ -104,3 +104,19 @@ Method: the whole pipeline run live (`live_full_flow`) on an **existing** Python
 
 **Multi-model idea:** (#60) a reviewer's IDEA that names a concrete flaw ("always the same place") is offered to the driver as a quick follow-up fix after approval, one click for Brett.
 
+## Tenth audit (2026-12-11): changing an existing Godot game
+
+**Task:** on the audit's Godot platformer: "add a double jump (reset on landing) and a level timer, with the best time per level kept between runs". ChatGPT drives, Grok reviews.
+
+**Result:** 663 s. The plan stated an ASSUMING line (time runs from course start to flag, including respawns, excluding pauses). Grok's critique had points; the driver's response again had no DECISIONS block, and the side request filled in 3. Build 201 s; the driver ran the Godot check and extended its own flow test. Grok blocked the code review with two real bugs: pressing Start also made the player jump, and respawning lost the double jump. The fix covered both, with tests. Commit subjects: "Add double jumps and persistent course times", "Prevent Start from triggering a jump and preserve double jump on respawn".
+
+**By hand:** Godot check clean; the flow test prints "PASS: menu, jump limit and reset, pause-safe timer, respawn, both flags and persistent records". Records use Godot's ConfigFile at `user://course_records.cfg`, which is correct.
+
+**Good:** this is the multi-model edge working: two input bugs a single agent would likely ship were caught by the reviewer and fixed with tests.
+
+**Gaps:**
+- 11 minutes is slow next to Claude Code or Codex (roughly 2–4 minutes for this). Builds take 2–3 minutes and Grok turns take 1–2 minutes each. → #37 (time per step) moves up, plus #61 to cut the waiting.
+- The game's tests write the save file to Godot's real user data folder (outside the project), so running tests can change the player's actual best times. → #62.
+
+**Multi-model idea:** (#63) when a reviewer blocks with a bug, it also writes the failing test (it found the bug, so it knows the case); the driver's fix must turn that test green. Red-then-green across two models.
+
