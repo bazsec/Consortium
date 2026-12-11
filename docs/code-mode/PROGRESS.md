@@ -5,6 +5,15 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — #41 hold the build to the plan
+- After a planned (not quick) build, the code review starts with one line per plan promise: `✓ promise` or `✗ promise — what's missing`. Any ✗ counts as a problem: the reply is never taken as an approval, so the Fix step gets it.
+- An approval with a checklist shows as "signs off — all N plan promises kept", with Show list.
+- Fixed on the way: a `[BLOCK]` that comes after the checklist (rather than first) was missed and treated as an ordinary review. Now caught, keeping any ✗ lines with the reasons.
+- Live (Grok on the audit-5 game with its real plan): 8 ✓ lines, specific and correct, then [APPROVE] plus an idea. On the first try it also blocked a stray `play.html` that my own test harness had left loading a script from outside the project, which was right.
+- Tested: unit tests for the checklist, approval with ✗, late block, idea + approval; 31 pass. App launches without a panic.
+- Not yet checked on screen.
+- Next: #42, reviewers click through the page.
+
 ### 2026-12-11 — Fifth audit
 - Memory-matching game from scratch, ChatGPT driving, Grok reviewing: 169 s, approved, played through by hand in headless Chrome (mismatch flip-back, win message, timer stop, New game all work; 3/3 tests). Details in AUDIT.md.
 - New gaps: #41 (check the result against PLAN.md promises), #42 (reviewers click through the page), #43 (reviewers can ask the driver a question), #44 (Brett's taste file). Marked #15 done (covered by #39).

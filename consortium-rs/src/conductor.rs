@@ -472,12 +472,20 @@ fn cue_text(chat: &Chat, cue: Cue, code: &str) -> Option<String> {
                 "(Moderator: {driver} just wrote the code below. Review it on your own, against the agreed plan.{quick} \
                  Check it would really run: missing files, wrong paths or imports, undefined names, logic bugs, \
                  and anything the plan needs that's missing. If command results are included, a failing check is \
-                 a problem to raise; you may also READ files or RUN a check yourself. Then answer one of three \
-                 ways. If it's good as it is, reply with exactly {APPROVE} and nothing else. If it has problems \
+                 a problem to raise; you may also READ files or RUN a check yourself.{promises} Then answer one of three \
+                 ways. If it's good as it is, reply with {APPROVE}{approve_alone}. If it has problems \
                  worth fixing, list at most 4 numbered problems, each naming the file and what to change. If it \
                  must not be kept as it is (it doesn't run, it breaks what worked, it does something unsafe, or it \
                  ignores the plan), start your reply with {BLOCK}, then the numbered reasons. Block only for \
                  serious problems. No praise, no style nits.)",
+                promises = if chat.project.quick {
+                    ""
+                } else {
+                    " First, hold it to the plan's promises: one short line per thing the plan said it would \
+                     do or test (at most 8), each `✓ <promise>` if the code really does it, or `✗ <promise> — \
+                     what's missing`. Each ✗ counts as a problem to fix."
+                },
+                approve_alone = if chat.project.quick { " and nothing else" } else { " after the ✓ lines, and nothing else" },
                 quick = if chat.project.quick {
                     " This was sized as a small change and skipped the plan review, so check the change itself \
                      closely but keep your reply brief."
@@ -721,14 +729,49 @@ pub fn plan_size(text: &str) -> (String, Option<bool>) {
 /// A reviewer's reply that blocks the code: Some(the reasons) or None.
 pub fn blocking(text: &str) -> Option<String> {
     let t = text.trim().trim_start_matches(['*', '#', ' ']);
-    t.strip_prefix(BLOCK).map(|rest| rest.trim_start_matches([':', '*', ' ']).trim().to_string())
+    if let Some(rest) = t.strip_prefix(BLOCK) {
+        return Some(rest.trim_start_matches([':', '*', ' ']).trim().to_string());
+    }
+    // After the plan checklist: the block starts a line of its own further down.
+    let lines: Vec<&str> = t.lines().collect();
+    let at = lines.iter().position(|l| l.trim().trim_start_matches(['*', '#', ' ']).starts_with(BLOCK))?;
+    if !lines[..at].iter().all(|l| l.trim().is_empty() || !promises(l).is_empty()) {
+        return None; // the word mentioned in passing, not a verdict
+    }
+    let reasons = lines[at].trim().trim_start_matches(['*', '#', ' '])[BLOCK.len()..].trim_start_matches([':', '*', ' ']);
+    let after = lines[at + 1..].join("\n");
+    let missing: Vec<String> =
+        promises(&lines[..at].join("\n")).into_iter().filter(|(kept, _)| !kept).map(|(_, p)| format!("✗ {p}")).collect();
+    Some([missing.join("\n"), reasons.to_string(), after].iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n"))
 }
 
 /// A reviewer's reply that signs off on the plan: Some(any note) or None.
 pub fn approval(text: &str) -> Option<String> {
     let t = text.trim();
+    // A promise ticked off as missing is a problem, whatever the reply ends with.
+    if promises(t).iter().any(|(kept, _)| !kept) {
+        return None;
+    }
     let rest = t.strip_prefix(APPROVE).or_else(|| t.strip_suffix(APPROVE))?;
     Some(rest.trim().to_string())
+}
+
+/// A code review's check against the plan: `✓ promise` / `✗ promise — what's missing` lines.
+pub fn promises(text: &str) -> Vec<(bool, String)> {
+    text.lines()
+        .filter_map(|line| {
+            let l = line.trim().trim_start_matches(['-', '*']).trim_start();
+            let (kept, rest) = if let Some(r) = l.strip_prefix('✓').or_else(|| l.strip_prefix('✔')) {
+                (true, r)
+            } else if let Some(r) = l.strip_prefix('✗').or_else(|| l.strip_prefix('✘')) {
+                (false, r)
+            } else {
+                return None;
+            };
+            let rest = rest.trim();
+            (!rest.is_empty()).then(|| (kept, rest.to_string()))
+        })
+        .collect()
 }
 
 /// Strips `<think>` blocks and a leading "[Name]:" echo from a reply.
@@ -860,6 +903,31 @@ mod tests {
         let (_, d, q) = parse_response("**DECISIONS:**\n- **ADOPTED:** fewer files | Grok", 1);
         assert_eq!(d[0].text, "fewer files");
         assert!(q.is_none());
+    }
+
+    #[test]
+    fn plan_promises() {
+        let review = "✓ Deck of eight pairs\n- ✗ Tests for ignored flips — none\n✓ Timer stops on win\n\n1. game.test.js: add the test.";
+        assert_eq!(
+            promises(review),
+            vec![
+                (true, "Deck of eight pairs".to_string()),
+                (false, "Tests for ignored flips — none".to_string()),
+                (true, "Timer stops on win".to_string()),
+            ]
+        );
+        // A missing promise is never an approval, even if the reply ends with one.
+        assert_eq!(approval("✓ Deck\n✗ Tests — none\n[APPROVE]"), None);
+        assert_eq!(approval("✓ Deck\n✓ Tests\n[APPROVE]"), Some("✓ Deck\n✓ Tests".to_string()));
+        // A block after the checklist is still a block, keeping any missing promises.
+        assert_eq!(
+            blocking("✓ Deck\n✗ Tests — none\n\n[BLOCK]\n1. play.html loads a script outside the project."),
+            Some("✗ Tests — none\n\n1. play.html loads a script outside the project.".to_string())
+        );
+        assert_eq!(blocking("1. Don't add a [BLOCK] tag.\n[BLOCK] no"), None);
+        let (rest, idea) = split_idea("✓ Deck\n✓ Tests\n\n[APPROVE]\nIDEA: Remember the best score.");
+        assert!(idea.is_some());
+        assert!(approval(&rest).is_some());
     }
 
     #[test]
@@ -1707,5 +1775,46 @@ mod live_build {
         let lower = page.to_lowercase();
         println!("===== blue: {}, red: {}, Hello Brett: {}", lower.contains("blue") || lower.contains("#00f") || lower.contains("rgb(0"), lower.contains("red"), page.contains("Hello Brett"));
         assert!(page.contains("Hello Brett"));
+    }
+
+    /// cargo test live_promises -- --ignored --nocapture   (OUT=project, PLAN=file with the plan)
+    #[tokio::test]
+    #[ignore]
+    async fn live_promises() {
+        let s = crate::data::Store::open().load_settings();
+        let part = |provider, id: &str, name: &str| Participant {
+            provider, effort: Effort::Low, model_id: id.into(), name: name.into(),
+            kind: ModelKind::Chat, vision: true, enabled: true, color: 0,
+        };
+        let driver = part(Provider::OpenAI, "gpt-6.2-astra", "ChatGPT");
+        let reviewer = part(Provider::Xai, "grok-4.7", "Grok");
+        let root = std::path::PathBuf::from(std::env::var("OUT").expect("OUT"));
+        let plan = std::fs::read_to_string(std::env::var("PLAN").expect("PLAN")).unwrap();
+        let mut chat = Chat::new(vec![driver.clone(), reviewer.clone()]);
+        chat.workspace = Workspace::Code;
+        chat.project.folder = Some(root.clone());
+        let as_model = |p: &Participant| Author::Model { provider: p.provider, model_id: p.model_id.clone(), name: p.name.clone(), color: 0 };
+        let msg = |author, stage, content: &str| ChatMessage {
+            id: crate::data::new_id(), author, content: content.into(), images: vec![], timestamp: 0, error: false, pending: false,
+            stage, files: vec![], looked: vec![], earlier: vec![], shot: None, changes: vec![], undone: false,
+        };
+        chat.messages.push(msg(Author::User, None, &std::env::var("MSG").unwrap_or_else(|_| "Build a small memory card-matching game for the browser with tests.".into())));
+        chat.messages.push(msg(as_model(&driver), Some(Stage::Plan), &plan));
+        chat.messages.push(msg(as_model(&reviewer), Some(Stage::Approve), ""));
+        chat.messages.push(msg(as_model(&driver), Some(Stage::Build), "Built it; node --test passes."));
+        let mut req = build_request(&chat, &reviewer, "Brett", "", Cue::ReviewCode, &crate::project::list_files(&root), &crate::project::snapshot(&root));
+        req.max_tokens = Some(8000);
+        use futures::StreamExt;
+        let mut text = String::new();
+        let mut stream = std::pin::pin!(crate::api::stream_chat(reviewer.provider, s.key(reviewer.provider).to_string(), reviewer.model_id.clone(), req));
+        while let Some(ev) = stream.next().await {
+            match ev {
+                crate::api::StreamEvent::Delta(d) => text.push_str(&d),
+                crate::api::StreamEvent::Done => break,
+                crate::api::StreamEvent::Failed(e) => panic!("{e}"),
+            }
+        }
+        let t = final_text(&text);
+        println!("===== REVIEW\n{t}\n===== promises {:?}\n===== approved {}", promises(&t), approval(&t).is_some());
     }
 }

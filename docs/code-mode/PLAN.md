@@ -1,17 +1,18 @@
-# Plan: #41 Check the result against the plan
+# Plan: #42 Reviewers click through the page
 
 ## Goal
-The code review catches promises the build didn't keep: each plan item is either done or listed as missing, and missing ones get fixed.
+A reviewer can check how a web page behaves, not just how it looks: click, type, wait, and see what changed.
 
 ## Approach
-- In the ReviewCode prompt, include the plan (the latest Plan / Respond / Settle reply, or notes/PLAN.md) under "What was promised", and ask the reviewer to start with a short checklist: each promise ✓ or ✗ with a word on what's missing.
-- A ✗ counts as a numbered point (so the Fix step gets it); all ✓ plus no other points is an approval.
-- In the chat, the checklist shows as a compact list under the review.
+- New lookup for reviewers (and the driver) on web projects: a fenced block after `PLAY:` with plain JavaScript run in the page after it loads, with helpers `click(selector)`, `type(selector, text)`, `wait(ms)`, `text(selector)`, `log(...)`.
+- The app runs it in headless Chrome on a throwaway copy of the page (an extra script tag in a temp file under .consortium/), with a 20 s budget, and returns the log, any page errors, and an after-screenshot (attached for vision models).
+- Only the project's own files are loaded; nothing is written back.
 
 ## Files
-- `consortium-rs/src/conductor.rs` — plan text in the ReviewCode cue; parse the checklist.
-- `consortium-rs/src/views/chat.rs` — show it.
+- `consortium-rs/src/project.rs` — `play(root, script) -> PlayResult`.
+- `consortium-rs/src/conductor.rs` — parse `PLAY:` blocks; mention it in the review prompt for web projects.
+- `consortium-rs/src/app.rs` — run it as a lookup.
 
 ## Tests
-- Unit: parse ✓/✗ lines; the prompt includes the plan.
-- Live: the audit-5 game with the plan; the reviewer lists the missing tests.
+- Unit: parse; the harness page is built inside .consortium and removed after.
+- Live: the reviewer plays the memory game and reports what happened.

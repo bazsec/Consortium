@@ -401,10 +401,36 @@ fn message_view<'a>(app: &'a App, chat: &'a Chat, m: &'a ChatMessage, p: Pal) ->
             ]
             .spacing(8)
             .align_y(Alignment::Center);
-            if !m.content.is_empty() {
+            let kept = crate::conductor::promises(&m.content);
+            if !kept.is_empty() {
+                line = line.push(text(format!("— all {} plan promises kept", kept.len())).size(13).color(p.faint));
+            } else if !m.content.is_empty() {
                 line = line.push(text(truncate(&m.content, 120)).size(13).color(p.faint));
             }
             let mut col = column![line].spacing(6);
+            if !kept.is_empty() && app.expanded.contains(&m.id) {
+                col = col.push(
+                    column(kept.iter().map(|(_, k)| {
+                        row![style::icon(Icon::Check, 11.0, p.faint), text(k.clone()).size(12).color(p.muted)]
+                            .spacing(6)
+                            .align_y(Alignment::Center)
+                            .into()
+                    }))
+                    .spacing(3)
+                    .padding(Padding { left: 30.0, ..Default::default() }),
+                );
+            }
+            if !kept.is_empty() {
+                col = col.push(
+                    container(
+                        button(text(if app.expanded.contains(&m.id) { "Hide list" } else { "Show list" }).size(11.5).color(p.faint))
+                            .padding([1, 4])
+                            .style(style::ghost(p))
+                            .on_press(Message::ToggleEarlier(m.id.clone())),
+                    )
+                    .padding(Padding { left: 26.0, ..Default::default() }),
+                );
+            }
             if let Some(chip) = idea_chip(chat, m, p) {
                 col = col.push(container(chip).padding(Padding { left: 30.0, ..Default::default() }));
             }

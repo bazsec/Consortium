@@ -8,7 +8,7 @@ Live run: a memory card-matching game from scratch (game.js pure rules, ui.js, i
 - By hand, in headless Chrome with a script clicking cards: the page looks polished ("Tidepool", teal cards); mismatches flip back after ~1 s; the third-card lock holds; the win shows "You won in 15 moves!", the timer stops at 0:08, New game resets everything. 3/3 tests pass.
 - **Equal:** a working, tested, nice-looking result with one prompt, as Codex or Claude Code would give.
 - **Better:** the plan got an independent check and a feature idea; notes files record the project for later sessions.
-- **Gap:** the plan promised tests for ignored flips, immutability and more; the build has 3 tests that cover most but not all. Nobody compared the plan's promises with what was delivered (#41).
+- **Gap:** nobody explicitly held the build to the plan's promises (#41). (I first thought the 3 tests missed some promised cases; on a closer read they cover them all, which the #41 checklist then confirmed.)
 - **Gap:** the screenshot is static. I had to write a script to actually play; a reviewer should be able to do that (#42).
 - **Gap:** I could still only check the app window by reasoning about code, not on screen (#17).
 - **Gap:** each review re-sends the whole project even for one-line fixes (#23, still open).
