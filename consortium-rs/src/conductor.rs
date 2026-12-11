@@ -873,6 +873,20 @@ pub const VERDICT_NOW: &str = "(App: no more looking. Decide now with what you h
 of: [APPROVE]; or numbered problems, each naming the file and the change; or [BLOCK] then the numbered reasons; or \
 one line `ASK: <question>` for the driver. Nothing else.)";
 
+/// What the app says with the picture it attaches for vision reviewers.
+pub fn shot_note(root: &std::path::Path) -> &'static str {
+    if crate::project::godot_project_dir(root).is_some() {
+        "\n\n(App: attached is the game's window about 1.5 seconds after it starts, captured from Godot. Check it with \
+         your own eyes: does the first screen look right and show what was asked? Anything broken, missing, \
+         overlapping, off-screen or unreadable is a problem to raise. Only this first moment is captured; don't \
+         assume anything about later screens from it.)"
+    } else {
+        "\n\n(App: attached is a screenshot of the page as built, opened in a browser. Check it with your own eyes: \
+         does it look right and show what was asked? Anything broken, missing, overlapping or unreadable on screen \
+         is a problem to raise.)"
+    }
+}
+
 /// An approval with no plan checklist: on a planned build, combined with
 /// nothing run or read, it's a rubber stamp.
 pub fn bare_approval(text: &str) -> bool {
@@ -1936,12 +1950,14 @@ mod live_build {
             id: crate::data::new_id(), author, content: content.into(), images: vec![], timestamp: 0, error: false, pending: false,
             stage, files: vec![], looked: vec![], earlier: vec![], shot: None, changes: vec![], undone: false,
         };
-        chat.messages.push(msg(Author::User, None, "Add discount codes with a box and Apply button; show subtotal, shipping, discount and total."));
-        chat.messages.push(msg(as_model(&driver), Some(Stage::Build), "Added discount codes and a totals breakdown; node --test passes."));
+        let ask = std::env::var("MSG").unwrap_or_else(|_| "Add discount codes with a box and Apply button; show subtotal, shipping, discount and total.".into());
+        let built = std::env::var("BUILT").unwrap_or_else(|_| "Added discount codes and a totals breakdown; node --test passes.".into());
+        chat.messages.push(msg(Author::User, None, &ask));
+        chat.messages.push(msg(as_model(&driver), Some(Stage::Build), &built));
         let mut req = build_request(&chat, &reviewer, "Brett", "", Cue::ReviewCode, &crate::project::list_files(&root), &crate::project::snapshot(&root));
         req.max_tokens = Some(6000);
         let last = req.turns.last_mut().unwrap();
-        last.text.push_str("\n\n(App: attached is a screenshot of the page as built, opened in a browser. Check it with your own eyes: does it look right and show what was asked? Anything broken, missing, overlapping or unreadable on screen is a problem to raise.)");
+        last.text.push_str(shot_note(&root));
         last.images.push(shot);
         use futures::StreamExt;
         let mut text = String::new();

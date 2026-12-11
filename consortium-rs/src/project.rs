@@ -1291,6 +1291,9 @@ pub fn screenshot_args(page: &Path, out: &Path, profile: &Path) -> Vec<String> {
 /// A screenshot of the project's web page, saved under .consortium/shots/.
 /// None for projects that aren't a page, or with no browser to take it.
 pub async fn screenshot(root: std::path::PathBuf) -> Option<std::path::PathBuf> {
+    if godot_project_dir(&root).is_some() {
+        return godot_screenshot(root).await;
+    }
     let Some(RunTarget::Open(rel)) = detect_run(&root) else { return None };
     let browser = headless_browser()?;
     let root_real = root.canonicalize().ok()?;
@@ -1311,6 +1314,58 @@ pub async fn screenshot(root: std::path::PathBuf) -> Option<std::path::PathBuf> 
     let _ = tokio::time::timeout(std::time::Duration::from_secs(30), run).await;
     let _ = std::fs::remove_dir_all(&profile);
     out.is_file().then_some(out)
+}
+
+/// Whether the app can take a picture of this project for reviewers: a web
+/// page with a browser installed, or a Godot game with Godot installed.
+pub fn can_screenshot(root: &Path) -> bool {
+    if godot_project_dir(root).is_some() {
+        return godot_binary().is_some();
+    }
+    matches!(detect_run(root), Some(RunTarget::Open(_))) && headless_browser().is_some()
+}
+
+/// The arguments that run a Godot game for a moment and save its frames,
+/// silently and off-screen.
+fn godot_shot_args(dir: &str, frames: &Path) -> Vec<String> {
+    [
+        "--path", dir, "--audio-driver", "Dummy", "--position", "20000,20000", "--write-movie",
+        &frames.join("f.png").to_string_lossy(), "--fixed-fps", "30", "--quit-after", "45",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect()
+}
+
+/// Runs a Godot game for 1.5 seconds of game time and keeps its last frame.
+async fn godot_screenshot(root: std::path::PathBuf) -> Option<std::path::PathBuf> {
+    let bin = godot_binary()?;
+    let root_real = root.canonicalize().ok()?;
+    let dir = godot_project_dir(&root_real)?;
+    let shots = root_real.join(".consortium/shots");
+    let frames = shots.join(backup_stamp("frames"));
+    std::fs::create_dir_all(&frames).ok()?;
+    let run = tokio::process::Command::new(bin)
+        .args(godot_shot_args(&dir, &frames))
+        .current_dir(&root_real)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .status();
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(40), run).await;
+    let last = last_frame(&frames);
+    let out = shots.join(format!("{}.png", backup_stamp("shot")));
+    let kept = last.and_then(|f| std::fs::rename(f, &out).ok()).is_some();
+    let _ = std::fs::remove_dir_all(&frames);
+    kept.then_some(out)
+}
+
+/// The newest frame Godot wrote (f00000044.png sorts last).
+fn last_frame(frames: &Path) -> Option<std::path::PathBuf> {
+    let mut all: Vec<_> = std::fs::read_dir(frames).ok()?.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "png")).collect();
+    all.sort();
+    all.pop()
 }
 
 /// A new, empty browser profile for one run, so every check starts like a
@@ -1774,6 +1829,31 @@ mod tests {
         let full: Vec<&str> = snap.lines().filter_map(|l| l.strip_prefix("FILE: ")).collect();
         println!("{} KB, {} files in full; first: {:?}", snap.len() / 1024, full.len(), &full[..full.len().min(5)]);
         println!("pricing in full: {}", full.contains(&"shop/pricing.py"));
+    }
+
+    #[test]
+    fn godot_shots() {
+        let frames = std::env::temp_dir().join(format!("consortium-frames-{}", crate::data::new_id()));
+        std::fs::create_dir_all(&frames).unwrap();
+        for n in [9, 44, 10] {
+            std::fs::write(frames.join(format!("f{n:08}.png")), "x").unwrap();
+        }
+        std::fs::write(frames.join("f.wav"), "x").unwrap();
+        assert_eq!(last_frame(&frames).unwrap().file_name().unwrap(), "f00000044.png");
+        let args = godot_shot_args("game", &frames).join(" ");
+        assert!(args.contains("--path game") && args.contains("--write-movie") && args.contains("--audio-driver Dummy"));
+        let _ = std::fs::remove_dir_all(&frames);
+    }
+
+    /// cargo test live_godot_shot -- --ignored --nocapture   (OUT=a Godot project)
+    #[tokio::test]
+    #[ignore]
+    async fn live_godot_shot() {
+        let root = std::path::PathBuf::from(std::env::var("OUT").unwrap());
+        assert!(can_screenshot(&root));
+        let shot = screenshot(root.clone()).await.expect("no shot");
+        println!("shot: {}", shot.display());
+        assert!(std::fs::read_dir(root.join(".consortium/shots")).unwrap().flatten().all(|e| e.path().is_file()), "frames left behind");
     }
 
     #[test]

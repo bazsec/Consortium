@@ -530,7 +530,7 @@ fn message_view<'a>(app: &'a App, chat: &'a Chat, m: &'a ChatMessage, p: Pal) ->
             if let Some(shot) = m.shot.as_ref().filter(|s| s.is_file()) {
                 body = body.push(
                     column![
-                        row![style::icon(Icon::Eye, 12.0, p.faint), text("What the page looks like").size(12).color(p.faint)]
+                        row![style::icon(Icon::Eye, 12.0, p.faint), text("What it looks like").size(12).color(p.faint)]
                             .spacing(6)
                             .align_y(Alignment::Center),
                         images(std::slice::from_ref(shot), 380.0),

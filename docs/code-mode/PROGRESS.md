@@ -5,6 +5,12 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — #55 reviewers see Godot games
+- Before a code review, a Godot project is run for 1.5 s of game time with `--write-movie` (silent, window placed off-screen, about 1.3 s of real time); the last frame becomes the screenshot that vision reviewers get, with a note that only the first moment is captured. Frames are deleted afterwards. Web pages work as before.
+- Live: Grok, given the platformer's capture, said "The menu screenshot matches the boot screen" and planned edge cases. (Before this, with a wrong request text by mistake, Grok noticed the code didn't match the request.)
+- Tested: last-frame pick and capture arguments; live capture leaves no frames; 47 pass; app launches.
+- Next: #52 ambiguities (then #56 Rust game captures).
+
 ### 2026-12-11 — #54 Run native games
 - ▶ Run already ran `cargo run` for Rust, but Godot used `godot --path .`, and there's no such command here, so Godot games never ran. It now uses the Godot app found in /Applications, and handles a project.godot one folder down (run and check both).
 - Live: "2D platformer, two levels with goal flags, main menu, pause". The team chose Godot; the critique raised points; build 139 s; Grok blocked the first code review and the fix added tests; 220 s in all. The driver wrote its own headless flow test (tests/flow.gd). By hand: the error check is clean, its test prints "PASS: menu, pause/resume, respawn, both flags and completion", and running the game (frames captured with `--write-movie`) shows a tidy "Relay Ridge" main menu.

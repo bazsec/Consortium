@@ -1450,13 +1450,10 @@ impl App {
         let mut request =
             conductor::build_request(chat, me, &user_name, &self.settings.user_bio, cue, &files, &code);
         if let Some(shot) = shot
+            && let Some(folder) = &chat.project.folder
             && let Some(last) = request.turns.last_mut()
         {
-            last.text.push_str(
-                "\n\n(App: attached is a screenshot of the page as built, opened in a browser. Check it with your \
-                 own eyes: does it look right and show what was asked? Anything broken, missing, overlapping or \
-                 unreadable on screen is a problem to raise.)",
-            );
+            last.text.push_str(conductor::shot_note(folder));
             last.images.push(shot);
         }
         let (provider, model_id) = (me.provider, me.model_id.clone());
@@ -2006,7 +2003,7 @@ impl App {
         let (Some(folder), Some(message_id), true) = (chat.project.folder.clone(), latest, someone_sees) else {
             return self.begin_step(chat_id, Step::CodeReviewing);
         };
-        if !matches!(project::detect_run(&folder), Some(project::RunTarget::Open(_))) || project::headless_browser().is_none() {
+        if !project::can_screenshot(&folder) {
             return self.begin_step(chat_id, Step::CodeReviewing);
         }
         // The review step waits on the screenshot; Stop clears it.

@@ -1,12 +1,13 @@
-# Plan: #55 Reviewers see native games
+# Plan: #52 Ambiguities the driver resolves alone
 
 ## Goal
-Vision reviewers get a picture of a Godot game, as they do of a web page.
+When a request can be read two ways, the team notices, and Brett is asked once instead of the driver silently picking.
 
 ## Approach
-- Godot: run with --write-movie <shots>/f.png --fixed-fps 30 --quit-after 60, keep the last frame, delete the rest; attach it like the page screenshot before CodeReviewing.
-- Rust: later (needs a window capture); note it as a limit.
+- Plan prompt: if the request is ambiguous, add a line `ASSUMING: <the reading chosen>` for each real choice.
+- Critique prompt: reviewers see the ASSUMING lines and say `READ DIFFERENTLY: <how>` if they'd read it otherwise.
+- If any reviewer reads differently, the app asks Brett one question (the existing question card) before building; otherwise it carries on.
 
 ## Tests
-- Unit: the capture command; picking the last frame.
-- Live: the platformer menu reaches Grok as an image, and Grok describes it.
+- Unit: parse ASSUMING and READ DIFFERENTLY lines.
+- Live: the duration request ("shortest" vs the example) produces an ASSUMING line; a reviewer agrees or differs.
