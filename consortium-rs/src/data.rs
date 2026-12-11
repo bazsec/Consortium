@@ -691,6 +691,8 @@ pub enum Stage {
     Fix,
     /// A reviewer says the code must not be kept as it is.
     Block,
+    /// A reviewer writes acceptance tests from the plan, before the build.
+    Tests,
 }
 
 impl Stage {
@@ -705,6 +707,7 @@ impl Stage {
             Stage::CodeReview => "Code review",
             Stage::Fix => "Fixes",
             Stage::Block => "Blocks",
+            Stage::Tests => "Acceptance tests",
         }
     }
 }

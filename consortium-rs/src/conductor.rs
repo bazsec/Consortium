@@ -30,6 +30,8 @@ pub enum Cue {
     Fix,
     /// A reviewer takes the wheel for one fix, when the driver is stuck.
     Rescue,
+    /// Code mode, reviewer: write acceptance tests from the agreed plan, before any code.
+    Tests,
 }
 
 impl Cue {
@@ -43,12 +45,13 @@ impl Cue {
             Cue::Build => Some(Stage::Build),
             Cue::ReviewCode => Some(Stage::CodeReview),
             Cue::Fix | Cue::Rescue => Some(Stage::Fix),
+            Cue::Tests => Some(Stage::Tests),
         }
     }
 
     /// Turns whose replies carry whole files.
     pub fn writes_files(self) -> bool {
-        matches!(self, Cue::Build | Cue::Fix | Cue::Rescue)
+        matches!(self, Cue::Build | Cue::Fix | Cue::Rescue | Cue::Tests)
     }
 }
 const HISTORY_LIMIT: usize = 40;
@@ -241,6 +244,34 @@ fn with_code(note: String, code: &str) -> String {
 }
 
 /// How the driver should check its own work before it finishes.
+/// The acceptance tests a reviewer wrote for this request, if any: who and which files.
+pub fn acceptance_tests(chat: &Chat) -> Option<(String, Vec<String>)> {
+    let since = chat.messages.iter().rposition(|m| matches!(m.author, Author::User)).unwrap_or(0);
+    chat.messages[since..].iter().find(|m| m.stage == Some(Stage::Tests) && !m.error && !m.files.is_empty()).and_then(|m| match &m.author {
+        Author::Model { name, .. } => Some((name.clone(), m.files.iter().filter(|f| !f.starts_with("notes/")).cloned().collect())),
+        Author::User => None,
+    })
+}
+
+/// For the build (and its review): the acceptance tests written first, which the code must pass.
+fn tests_note(chat: &Chat, review: bool) -> String {
+    let Some((by, files)) = acceptance_tests(chat) else { return String::new() };
+    if review {
+        format!(
+            " {by} wrote acceptance tests before the build ({}). Check they pass, and that the build didn't \
+             change them except where the builder said why; a weakened test is a problem to raise.",
+            files.join(", ")
+        )
+    } else {
+        format!(
+            "\n\n(Moderator: {by} wrote acceptance tests from the plan before you build: {}. Your build must make \
+             them pass; run them. Don't change them; if one is wrong, say why in one line and leave it for the \
+             code review.)",
+            files.join(", ")
+        )
+    }
+}
+
 fn verify_note(chat: &Chat) -> String {
     let check = chat.project.folder.as_deref().and_then(crate::project::detect_check);
     let how = match check {
@@ -532,8 +563,21 @@ fn cue_text(chat: &Chat, cue: Cue, code: &str) -> Option<String> {
                  that runs on its own and keep the reply under about 1,500 lines of code; the human can ask you \
                  to keep going.{verify} After the files, say in one line how the human can run it (plain words, not a RUN: line), then a line \
                  `COMMIT: <a git commit subject for this change: imperative, under 60 characters>`, then end with one line: \
-                 `NEXT: <what's left to build>`, or `NEXT: nothing` once the plan is complete.)",
+                 `NEXT: <what's left to build>`, or `NEXT: nothing` once the plan is complete.){tests}",
+                tests = tests_note(chat, false),
                 verify = verify_note(chat),
+            ),
+            code,
+        ),
+        Cue::Tests => with_code(
+            format!(
+                "(Moderator: before {driver} writes any code, you write the acceptance tests for the agreed plan. \
+                 Only tests, no program code: black-box tests that run the program or call its public interface \
+                 the way the plan describes, in the stack the plan names and the project's usual test place \
+                 (for example tests/*.rs that run the binary, tests/test_*.py, npm test files, or a Godot test \
+                 script). Test each thing the plan promises, including the edge cases it names, and nothing it \
+                 doesn't. The tests will fail until {driver} builds it; that's expected, so don't run them now. \
+                 {FILE_FORMAT} Then one short line per test saying what it checks.)"
             ),
             code,
         ),
@@ -542,7 +586,7 @@ fn cue_text(chat: &Chat, cue: Cue, code: &str) -> Option<String> {
                 "(Moderator: {driver} just wrote the code below. Review it on your own, against the agreed plan.{quick} \
                  Check it would really run: missing files, wrong paths or imports, undefined names, logic bugs, \
                  and anything the plan needs that's missing. If command results are included, a failing check is \
-                 a problem to raise; you may also READ files or RUN a check yourself.{promises} Then answer one of three \
+                 a problem to raise; you may also READ files or RUN a check yourself.{tests}{promises} Then answer one of three \
                  ways. If it's good as it is, reply with {APPROVE}{approve_alone}. If it has problems \
                  worth fixing, list at most 4 numbered problems, each naming the file and what to change. If it \
                  must not be kept as it is (it doesn't run, it breaks what worked, it does something unsafe, or it \
@@ -555,6 +599,7 @@ fn cue_text(chat: &Chat, cue: Cue, code: &str) -> Option<String> {
                  (an unexplained change, an odd choice) and its answer would change your verdict, don't guess and \
                  don't tell {driver} to \"verify\" it: your whole reply can be one line, `ASK: <question>`, and \
                  {driver}'s answer comes back to you before you decide.)",
+                tests = tests_note(chat, true),
                 promises = if chat.project.quick {
                     ""
                 } else {
@@ -1315,6 +1360,33 @@ mod tests {
     }
 
     #[test]
+    fn acceptance_tests_reach_the_build() {
+        use crate::data::{ChatMessage, Effort, ModelKind, Participant, Provider, Workspace};
+        let p = |provider, id: &str, name: &str| Participant {
+            provider, effort: Effort::Low, model_id: id.into(), name: name.into(),
+            kind: ModelKind::Chat, vision: false, enabled: true, color: 0,
+        };
+        let (driver, reviewer) = (p(Provider::OpenAI, "gpt", "ChatGPT"), p(Provider::Xai, "grok", "Grok"));
+        let mut chat = Chat::new(vec![driver.clone(), reviewer.clone()]);
+        chat.workspace = Workspace::Code;
+        let m = |author, stage, files: Vec<String>| ChatMessage {
+            id: crate::data::new_id(), author, content: "x".into(), images: vec![], timestamp: 0, error: false, pending: false,
+            stage, files, looked: vec![], earlier: vec![], shot: None, changes: vec![], undone: false, took_ms: None, tokens: None, cost: None,
+        };
+        let grok = Author::Model { provider: Provider::Xai, model_id: "grok".into(), name: "Grok".into(), color: 0 };
+        chat.messages.push(m(Author::User, None, vec![]));
+        assert!(acceptance_tests(&chat).is_none());
+        chat.messages.push(m(grok, Some(Stage::Tests), vec!["tests/cli.rs".into(), "notes/PROGRESS.md".into()]));
+        assert_eq!(acceptance_tests(&chat), Some(("Grok".into(), vec!["tests/cli.rs".to_string()])));
+        assert!(tests_note(&chat, false).contains("Grok wrote acceptance tests") && tests_note(&chat, false).contains("tests/cli.rs"));
+        let build = build_request(&chat, &driver, "Brett", "", Cue::Build, &[], "");
+        assert!(build.turns.last().unwrap().text.contains("must make them pass"));
+        // A new request starts without them.
+        chat.messages.push(m(Author::User, None, vec![]));
+        assert!(acceptance_tests(&chat).is_none());
+    }
+
+    #[test]
     fn keepable_reviewer_checks() {
         let looked = [
             "Ran `cargo test`".to_string(),
@@ -1785,7 +1857,7 @@ mod live_build {
         // One reply, with the app's lookup loop. Commands run without asking here.
         let mut reply = async |chat: &Chat, me: &Participant, cue: Cue| -> (String, Vec<String>, Vec<String>) {
             let files = crate::project::list_files(&root);
-            let code = if matches!(cue, Cue::Plan | Cue::Critique | Cue::Build | Cue::ReviewCode | Cue::Fix) {
+            let code = if matches!(cue, Cue::Plan | Cue::Critique | Cue::Build | Cue::ReviewCode | Cue::Fix | Cue::Tests) {
                 let since = chat.messages.iter().rposition(|m| matches!(m.author, Author::User)).unwrap_or(0);
                 let changed: Vec<String> = chat.messages[since..].iter().flat_map(|m| m.files.clone()).collect();
                 let focus: String = chat.messages[since..].iter().map(|m| m.content.as_str()).collect::<Vec<_>>().join("\n");
@@ -1939,6 +2011,11 @@ mod live_build {
         }
         if std::env::var("NO_BUILD").is_ok() {
             return;
+        }
+        if !chat.project.quick && std::env::var("NO_TESTS").is_err() {
+            let (tests, files, looked) = reply(&chat, &reviewer, Cue::Tests).await;
+            println!("===== ACCEPTANCE TESTS ({:.0?}) by {} files {files:?} looked {looked:?}\n{tests}\n", started.elapsed(), reviewer.name);
+            chat.messages.push(msg(as_model(&reviewer), Some(Stage::Tests), tests, files));
         }
         let (build, files, looked) = reply(&chat, &driver, Cue::Build).await;
         println!("===== BUILD ({:.0?}) files {files:?} looked {looked:?}\n{build}\n", started.elapsed());

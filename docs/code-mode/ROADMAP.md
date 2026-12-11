@@ -40,7 +40,8 @@ Status: todo / doing / done. Each item has a one-line test for "done".
 | 63 | A reviewer that finds a bug doesn't prove it | done | A blocking reviewer adds a failing test (red); the fix must make it pass (green) |
 | 64 | A PROOF isn't confirmed to fail before the fix (reviewers skip running it) | done | The app runs each PROOF right after the review; one that already passes is flagged as not proving anything and isn't sent to the fix |
 | 65 | A reviewer's passing edge checks are thrown away | done | After an approval, the scripts the reviewer ran that passed are offered to the driver, who turns the useful ones into tests |
-| 66 | Tests are written by the same model that writes the code | todo | For a new build, a reviewer writes acceptance tests from the plan first; the driver's build must pass them |
+| 66 | Tests are written by the same model that writes the code | done | For a new build, a reviewer writes acceptance tests from the plan first; the driver's build must pass them |
+| 67 | A reviewer's checks can leave files in the project (seen: a todos.json in the root from an edge check) | todo | Files a review's commands create that the build didn't write are noted and cleaned up after the review |
 | 60 | A reviewer's IDEA that names a flaw is lost after approval | todo | Offer it as a one-click follow-up fix |
 | 56 | Rust games aren't captured for vision reviewers | todo | A macroquad/Bevy window is captured (e.g. screencapture of its window) and shown like Godot's |
 | 52 | Ambiguities the driver resolves alone (eighth audit: "shortest" vs the example) | done | When the plan states an interpretation, reviewers say if they'd read it differently; a split asks Brett one question |

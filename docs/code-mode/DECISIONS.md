@@ -82,3 +82,6 @@ A reviewer's claim becomes a runnable check (PROOF) that the app runs after the 
 ## Models' commands run in a write sandbox; Brett's Run doesn't (2026-12-11)
 Asking models to stay inside the project wasn't enough (ninth audit: a copy to /tmp). macOS sandbox-exec enforces it: read anywhere (toolchains, docs), write only in the project, system temp and toolchain caches. Brett's own Run button is real use, so it runs unsandboxed with the real home and saves.
 
+## Acceptance tests come from a reviewer, before the code (2026-12-11)
+A model grading its own code with its own tests shares its own blind spots. For builds sized larger than small, the first reviewer writes black-box tests from the agreed plan before any code exists; the driver must pass them and may only argue (not quietly change) a wrong one. Small changes skip it, since the time (about a minute) isn't worth it there.
+

@@ -108,6 +108,8 @@ enum Step {
     Fixing,
     /// A reviewer takes the wheel for one fix after the driver got stuck.
     Rescuing,
+    /// A reviewer writes acceptance tests from the agreed plan, before the build.
+    Testing,
 }
 
 impl Step {
@@ -121,6 +123,7 @@ impl Step {
             Step::CodeReviewing => "Reviewing the code",
             Step::Fixing => "Fixing",
             Step::Rescuing => "Taking over",
+            Step::Testing => "Writing acceptance tests",
         }
     }
 }
@@ -1127,6 +1130,8 @@ impl App {
             Step::Critiquing => (chat.reviewers().iter().map(|p| p.key()).collect(), Cue::Critique),
             Step::Building => (vec![driver], Cue::Build),
             Step::Fixing => (vec![driver], Cue::Fix),
+            // One reviewer writes them: tests from a model that won't write the code.
+            Step::Testing => (chat.reviewers().iter().take(1).map(|p| p.key()).collect(), Cue::Tests),
             Step::CodeReviewing => {
                 // After a rescue, the one who wrote the fix doesn't review it; the driver does.
                 let rescuer = self
@@ -1245,7 +1250,7 @@ impl App {
                     if let Some(c) = self.chat_mut(chat_id) {
                         c.project.decisions.push(decision);
                     }
-                    return self.begin_step(chat_id, Step::Building);
+                    return self.build_or_test(chat_id);
                 }
                 self.end_review(chat_id)
             }
@@ -1256,8 +1261,10 @@ impl App {
                 if !ok || chat.project.question.is_some() {
                     return self.end_review(chat_id);
                 }
-                self.begin_step(chat_id, Step::Building)
+                self.build_or_test(chat_id)
             }
+            // Whatever the tests turn came to, the driver builds next.
+            Step::Testing => self.begin_step(chat_id, Step::Building),
             Step::Building => {
                 let wrote = chat
                     .messages
@@ -1341,6 +1348,14 @@ impl App {
                 if blocked && fixed { self.review_code(chat_id) } else { self.end_review(chat_id) }
             }
         }
+    }
+
+    /// After an agreed plan: a reviewer writes acceptance tests first, unless the change is small,
+    /// there's no reviewer, or this request already has them. Then the driver builds.
+    fn build_or_test(&mut self, chat_id: &str) -> Task<Message> {
+        let Some(chat) = self.chats.iter().find(|c| c.id == chat_id) else { return Task::none() };
+        let test_first = !chat.project.quick && !chat.reviewers().is_empty() && conductor::acceptance_tests(chat).is_none();
+        self.begin_step(chat_id, if test_first { Step::Testing } else { Step::Building })
     }
 
     fn end_review(&mut self, chat_id: &str) -> Task<Message> {
@@ -1435,7 +1450,7 @@ impl App {
             (Workspace::Code, Some(folder)) => project::list_files(folder),
             _ => Vec::new(),
         };
-        let needs_code = matches!(cue, Cue::Plan | Cue::Critique | Cue::Build | Cue::ReviewCode | Cue::Fix | Cue::Rescue);
+        let needs_code = matches!(cue, Cue::Plan | Cue::Critique | Cue::Build | Cue::ReviewCode | Cue::Fix | Cue::Rescue | Cue::Tests);
         let mut code = match (&chat.project.folder, needs_code) {
             (Some(folder), true) => {
                 let (changed, focus) = focus_of(chat);
@@ -3163,7 +3178,7 @@ impl App {
                 if let Some(c) = self.chat_mut(&id) {
                     c.project.question = None;
                 }
-                Task::batch([self.scroll_end(), self.begin_step(&id, Step::Building)])
+                Task::batch([self.scroll_end(), self.build_or_test(&id)])
             }
             Message::CheckUpdates { manual } => {
                 if matches!(self.updater, Updater::Downloading(_)) {
@@ -3782,7 +3797,7 @@ fn commit_offer(chat: &Chat) -> Option<CommitOffer> {
     let request = chat.messages[since].content.lines().find(|l| !l.trim().is_empty())?.trim().to_string();
     let mut paths: Vec<String> = Vec::new();
     for m in &chat.messages[since..] {
-        if matches!(m.stage, Some(Stage::Build | Stage::Fix)) && !m.error && !m.undone {
+        if matches!(m.stage, Some(Stage::Build | Stage::Fix | Stage::Tests)) && !m.error && !m.undone {
             for f in &m.files {
                 if !paths.contains(f) {
                     paths.push(f.clone());
