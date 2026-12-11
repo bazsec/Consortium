@@ -1,8 +1,19 @@
 # Audit: Code mode vs Codex and Claude Code
 
-Last audit: 2026-12-11 (fourth), after #32–#35.
+Last audit: 2026-12-11 (fifth), after #38–#40.
 
-## Fourth audit (2026-12-11)
+## Fifth audit (2026-12-11)
+Live run: a memory card-matching game from scratch (game.js pure rules, ui.js, index.html, node:test). ChatGPT drove, Grok reviewed.
+- Sized **large**, plan approved by Grok with one idea (best score in localStorage). Build in one 83 s reply: 4 code files plus notes (PLAN, PROGRESS, PROJECT), ran `node --check` and `node --test` itself. Grok approved the code. 169 s total.
+- By hand, in headless Chrome with a script clicking cards: the page looks polished ("Tidepool", teal cards); mismatches flip back after ~1 s; the third-card lock holds; the win shows "You won in 15 moves!", the timer stops at 0:08, New game resets everything. 3/3 tests pass.
+- **Equal:** a working, tested, nice-looking result with one prompt, as Codex or Claude Code would give.
+- **Better:** the plan got an independent check and a feature idea; notes files record the project for later sessions.
+- **Gap:** the plan promised tests for ignored flips, immutability and more; the build has 3 tests that cover most but not all. Nobody compared the plan's promises with what was delivered (#41).
+- **Gap:** the screenshot is static. I had to write a script to actually play; a reviewer should be able to do that (#42).
+- **Gap:** I could still only check the app window by reasoning about code, not on screen (#17).
+- **Gap:** each review re-sends the whole project even for one-line fixes (#23, still open).
+
+## Earlier: fourth audit (2026-12-11)
 Live run: discount codes for a small multi-file JavaScript shop (cart.js logic, app.js UI, index.html, node:test tests). ChatGPT drove, Grok reviewed.
 - Sized **large** (right: 4 files and design choices), so it got a plan review. Grok caught two real bugs before any code: the totals wouldn't add up with a hidden shipping charge, and putting the code box in a form would make the bare "Add" buttons submit it. Both were adopted.
 - Build ~2 min in one reply, ran `node --test` itself; Grok approved. 168 s total. By hand: SAVE10 → 44.60, FREESHIP → 44, unknown code → error, 5/5 tests pass.

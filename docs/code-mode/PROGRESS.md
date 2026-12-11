@@ -5,6 +5,11 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — Fifth audit
+- Memory-matching game from scratch, ChatGPT driving, Grok reviewing: 169 s, approved, played through by hand in headless Chrome (mismatch flip-back, win message, timer stop, New game all work; 3/3 tests). Details in AUDIT.md.
+- New gaps: #41 (check the result against PLAN.md promises), #42 (reviewers click through the page), #43 (reviewers can ask the driver a question), #44 (Brett's taste file). Marked #15 done (covered by #39).
+- Next: #41.
+
 ### 2026-12-11 — #40 steer while a step runs
 - While the team works in Code mode, the message box stays open: Enter (or **Add note**) queues a note, shown above the box as "Queued" with × to take it back. The model working sees it at its next round ("The human sent this while you were working…"), or the next model to start a turn does. Delivered notes join the chat as your messages, in the right place.
 - A note that arrives after the team finished goes back into the message box with a notice; Stop does the same for unseen notes. Mid-step notes never break the step's flow (they're inserted before the reply that saw them).

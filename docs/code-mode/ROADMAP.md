@@ -61,7 +61,7 @@ Status: todo / doing / done. Each item has a one-line test for "done".
 
 | # | Item | Status | Done when |
 |---|------|--------|-----------|
-| 15 | Reviewers specialized by role (bugs, performance, game feel) | todo | Each reviewer can be given a role in the header |
+| 15 | Reviewers specialized by role (bugs, performance, game feel) | done (#39) | Each reviewer can be given a role in the header |
 | 16 | Votes on risky changes; second opinion before destructive actions | todo | Deleting files needs a reviewer's agreement |
 | 17 | Polish pass on every Code mode screen | todo | Screens checked visually in light and dark mode |
 | 25 | Bake-off: two drivers build the same milestone; reviewers pick the better one | todo | One click runs two drivers side by side and the reviewers' pick is kept |
@@ -84,4 +84,7 @@ Status: todo / doing / done. Each item has a one-line test for "done".
 | 38 | Nobody looks at the running page: web UIs are only checked by reading code | done | After a web build, the app takes a headless-browser screenshot and a vision-capable reviewer checks it against the request |
 | 39 | Reviewers overlap: each looks for the same things | done | Optional reviewer roles (correctness, UX, tests, security), so each reviewer covers a different angle |
 | 40 | You can't steer while a step runs (Claude Code takes a message mid-task) | done | A message sent while the driver works is queued and shown to it at its next round |
-
+| 41 | Nobody checks the result against the plan's promises (fifth audit: plan promised tests the build didn't write) | todo | The code review lists each PLAN.md checklist item as done / missing, and missing ones go to the fix |
+| 42 | The visual check is a still picture; nobody clicks through the page | todo | A reviewer can write a short click-through script (`PLAY:`) that runs in headless Chrome, and sees its log and an after-screenshot |
+| 43 | A reviewer's question to the driver has nowhere to go mid-review | todo | Reviewers can ask the driver one question (`ASK:`), answered before they decide |
+| 44 | Every new project starts from nothing about Brett's taste | todo | A per-user STYLE.md (in Consortium settings) that every driver reads: preferred stacks, look, test habits |
