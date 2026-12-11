@@ -5,6 +5,10 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — #46 fresh browser per run
+- Each PLAY and screenshot gets its own empty browser profile under `.consortium/browsers/`, deleted after the run; the old shared profile is removed. Checked: a script that saves to localStorage, run twice, finds nothing saved both times, and no profiles are left behind.
+- Next: #47, reviewers see the driver's PLAY results.
+
 ### 2026-12-11 — Sixth audit
 - Best score added to the existing memory game in 145 s; the driver tested it itself with PLAY; Grok approved with 5 ✓ promises; three hand-played games behaved exactly right. Details in AUDIT.md.
 - Fixed on the way: PLAY's page-time limit 15 s → 60 s, with a cut-off reported; the full-flow harness now handles PLAY, ASK and the nudges, and splits IDEA lines before checking approval.

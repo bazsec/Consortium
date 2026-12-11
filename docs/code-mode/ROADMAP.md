@@ -89,6 +89,6 @@ Status: todo / doing / done. Each item has a one-line test for "done".
 | 43 | A reviewer's question to the driver has nowhere to go mid-review | done | Reviewers can ask the driver one question (`ASK:`), answered before they decide |
 | 44 | Every new project starts from nothing about Brett's taste | todo | A per-user STYLE.md (in Consortium settings) that every driver reads: preferred stacks, look, test habits |
 | 45 | Grok as reviewer sometimes only announces ("I'll read the plan…") and never asks or decides, even after the nudge | done | Such a reply is retried once with a fresh, shorter request; if it still has no verdict, it's marked "no review" and doesn't count as points or approval |
-| 46 | PLAY and screenshots share one browser profile, so saved data leaks between runs | todo | Each run gets a fresh profile (deleted after), so every check starts like a first visit |
+| 46 | PLAY and screenshots share one browser profile, so saved data leaks between runs | done | Each run gets a fresh profile (deleted after), so every check starts like a first visit |
 | 47 | Reviewers don't see the driver's PLAY results | todo | The latest PLAY logs go to reviewers with the command results, so they can build on the driver's evidence or challenge it |
 

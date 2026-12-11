@@ -925,7 +925,7 @@ pub async fn screenshot(root: std::path::PathBuf) -> Option<std::path::PathBuf> 
     let dir = root_real.join(".consortium/shots");
     std::fs::create_dir_all(&dir).ok()?;
     let out = dir.join(format!("{}.png", backup_stamp("shot")));
-    let profile = root_real.join(".consortium/browser");
+    let profile = fresh_profile(&root_real);
     let run = tokio::process::Command::new(browser)
         .args(screenshot_args(&page, &out, &profile))
         .stdout(std::process::Stdio::null())
@@ -933,7 +933,19 @@ pub async fn screenshot(root: std::path::PathBuf) -> Option<std::path::PathBuf> 
         .kill_on_drop(true)
         .status();
     let _ = tokio::time::timeout(std::time::Duration::from_secs(30), run).await;
+    let _ = std::fs::remove_dir_all(&profile);
     out.is_file().then_some(out)
+}
+
+/// A new, empty browser profile for one run, so every check starts like a
+/// first visit (no saved data from earlier runs). The caller removes it.
+fn fresh_profile(root_real: &Path) -> std::path::PathBuf {
+    // The shared profile earlier versions used.
+    let old = root_real.join(".consortium/browser");
+    if old.is_dir() && !old.is_symlink() {
+        let _ = std::fs::remove_dir_all(&old);
+    }
+    root_real.join(".consortium/browsers").join(backup_stamp("profile"))
 }
 
 /// Helpers a PLAY script can use, and the code that reports back.
@@ -1053,6 +1065,7 @@ pub async fn play(root: std::path::PathBuf, script: String) -> (String, String) 
         return fail("couldn't make .consortium/play");
     }
     let harness = dir.join(format!("{}.html", backup_stamp("play")));
+    let profile = fresh_profile(&root_real);
     let page_dir = page.parent().unwrap_or(&root_real).to_path_buf();
     if std::fs::write(&harness, play_page(&html, &page_dir, &script)).is_err() {
         return fail("couldn't write the test page");
@@ -1065,7 +1078,7 @@ pub async fn play(root: std::path::PathBuf, script: String) -> (String, String) 
             "--no-default-browser-check".into(),
             "--allow-file-access-from-files".into(),
             "--virtual-time-budget=65000".into(),
-            format!("--user-data-dir={}", root_real.join(".consortium/browser").display()),
+            format!("--user-data-dir={}", profile.display()),
             "--dump-dom".into(),
             file_url(&harness),
         ])
@@ -1075,6 +1088,7 @@ pub async fn play(root: std::path::PathBuf, script: String) -> (String, String) 
         .output();
     let out = tokio::time::timeout(std::time::Duration::from_secs(45), run).await;
     let _ = std::fs::remove_file(&harness);
+    let _ = std::fs::remove_dir_all(&profile);
     let Ok(Ok(out)) = out else { return fail("the browser didn't finish in 45 s") };
     match play_report(&String::from_utf8_lossy(&out.stdout)) {
         Some(report) => (label, format!("PLAY {rel} ->\n{report}")),

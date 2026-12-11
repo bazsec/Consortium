@@ -1,12 +1,11 @@
-# Plan: #46 Fresh browser per run
+# Plan: #47 Reviewers see the driver's PLAY results
 
 ## Goal
-Every PLAY and screenshot starts like a first visit: no localStorage, cookies or cache from earlier runs.
+Reviewers can build on (or challenge) what the driver saw in the browser, as they already can with command results.
 
 ## Approach
-- `project::play` and `project::screenshot` create a new profile folder (`.consortium/browser/<stamp>`) and remove it after the run.
-- Remove the old shared `.consortium/browser` profile the first time.
+- Keep each reply's PLAY reports on the message (like command outcomes), and include the latest Build/Fix reply's PLAY reports in the review cue next to the command results.
+- Reviewers are told it's the driver's own check: trust but verify; they can PLAY themselves.
 
 ## Tests
-- Unit: profile path is per run.
-- Live: a script that writes localStorage, run twice; the second run sees nothing.
+- Unit: the review cue includes the play report.
