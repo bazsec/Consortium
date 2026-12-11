@@ -40,3 +40,9 @@ Brett wants the models to keep .md files they refer back to. They go in a visibl
 ## Small changes skip the plan review, never the code review (2026-12-11)
 The audit showed a one-line fix taking ~2.5 minutes. The driver sizes each request itself (it has just read the code). Small ones skip only the plan review: a plan for a one-line fix rarely gains from review, but the code always gets a second model's look, so the safety net stays. If the driver sizes wrongly, the code review still catches it.
 
+## A reviewer takes over once when the driver is stuck (2026-12-11)
+A model that has failed 3 times tends to keep trying the same idea. A different model with the failing output often sees the cause at once. One handover per build step keeps it from ping-ponging; the driver reviews the rescuer's fix so the rescuer never approves its own code. "Stuck" is judged from the last command the driver's reply ran, which is usually its check.
+
+## Writing turns end on the instruction (2026-12-11)
+Long requests that end with code or test output invite a diagnosis instead of a change. Every writing turn now ends with a one-line reminder that the reply must contain FILE or EDIT blocks.
+

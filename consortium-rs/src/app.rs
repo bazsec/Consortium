@@ -106,6 +106,8 @@ enum Step {
     Building,
     CodeReviewing,
     Fixing,
+    /// A reviewer takes the wheel for one fix after the driver got stuck.
+    Rescuing,
 }
 
 impl Step {
@@ -118,6 +120,7 @@ impl Step {
             Step::Building => "Building",
             Step::CodeReviewing => "Reviewing the code",
             Step::Fixing => "Fixing",
+            Step::Rescuing => "Taking over",
         }
     }
 }
@@ -128,6 +131,8 @@ struct Lookups {
     /// The reply's earlier rounds and the app's answers, replayed each round.
     turns: Vec<api::Turn>,
     rounds: u8,
+    /// Already reminded to write the files it described.
+    nudged: bool,
 }
 
 /// Commands a reply asked to run, waiting for the human's OK or running.
@@ -292,6 +297,10 @@ pub struct App {
     pub expanded: std::collections::HashSet<String>,
     /// When each pending reply started, and what it's doing now.
     pub activity: HashMap<String, (std::time::Instant, Activity)>,
+    /// Whether each reply's last command failed (by message id).
+    last_failed: HashMap<String, bool>,
+    /// Chats whose current build step already had a reviewer take over.
+    rescued: std::collections::HashSet<String>,
     /// Fix rounds so far in a chat's current build step.
     fix_rounds: HashMap<String, u8>,
     /// Commands waiting for the human's OK, by chat.
@@ -460,6 +469,8 @@ impl App {
             reviews: HashMap::new(),
             lookups: HashMap::new(),
             fix_rounds: HashMap::new(),
+            last_failed: HashMap::new(),
+            rescued: std::collections::HashSet::new(),
             activity: HashMap::new(),
             expanded: std::collections::HashSet::new(),
             runs: HashMap::new(),
@@ -979,10 +990,36 @@ impl App {
             Step::Critiquing => (chat.reviewers().iter().map(|p| p.key()).collect(), Cue::Critique),
             Step::Building => (vec![driver], Cue::Build),
             Step::Fixing => (vec![driver], Cue::Fix),
-            Step::CodeReviewing => (chat.reviewers().iter().map(|p| p.key()).collect(), Cue::ReviewCode),
+            Step::CodeReviewing => {
+                // After a rescue, the one who wrote the fix doesn't review it; the driver does.
+                let rescuer = self
+                    .rescued
+                    .contains(chat_id)
+                    .then(|| chat.messages.iter().rev().find(|m| m.stage == Some(Stage::Fix) && !m.error))
+                    .flatten()
+                    .and_then(|m| match &m.author {
+                        Author::Model { provider, model_id, .. } => chat
+                            .participants
+                            .iter()
+                            .find(|p| p.provider == *provider && p.model_id == *model_id)
+                            .map(|p| p.key()),
+                        Author::User => None,
+                    })
+                    .filter(|k| *k != driver);
+                let keys = match rescuer {
+                    Some(r) => std::iter::once(driver.clone())
+                        .chain(chat.reviewers().iter().map(|p| p.key()))
+                        .filter(|k| *k != r)
+                        .collect(),
+                    None => chat.reviewers().iter().map(|p| p.key()).collect(),
+                };
+                (keys, Cue::ReviewCode)
+            }
+            Step::Rescuing => (chat.reviewers().first().map(|p| p.key()).into_iter().collect(), Cue::Rescue),
         };
         if matches!(step, Step::Building) {
             self.fix_rounds.remove(chat_id);
+            self.rescued.remove(chat_id);
         }
         if matches!(step, Step::Building) && chat.project.folder.is_none() {
             let name = chat.driver().map(|d| d.name.clone()).unwrap_or_default();
@@ -1089,7 +1126,17 @@ impl App {
                     .messages
                     .last()
                     .is_some_and(|m| m.stage == Some(Stage::Build) && !m.error && !m.files.is_empty());
-                if wrote { self.begin_step(chat_id, Step::CodeReviewing) } else { self.end_review(chat_id) }
+                if !wrote {
+                    return self.end_review(chat_id);
+                }
+                if self.needs_rescue(chat_id) {
+                    return self.begin_step(chat_id, Step::Rescuing);
+                }
+                self.begin_step(chat_id, Step::CodeReviewing)
+            }
+            Step::Rescuing => {
+                let fixed = chat.messages.last().is_some_and(|m| m.stage == Some(Stage::Fix) && !m.error);
+                if fixed { self.begin_step(chat_id, Step::CodeReviewing) } else { self.end_review(chat_id) }
             }
             Step::CodeReviewing => {
                 let round: Vec<&ChatMessage> = chat
@@ -1133,6 +1180,9 @@ impl App {
                     .take_while(|m| matches!(m.stage, Some(Stage::CodeReview | Stage::Approve | Stage::Block)) || m.error)
                     .any(|m| m.stage == Some(Stage::Block));
                 let fixed = chat.messages.last().is_some_and(|m| m.stage == Some(Stage::Fix) && !m.error);
+                if fixed && self.needs_rescue(chat_id) {
+                    return self.begin_step(chat_id, Step::Rescuing);
+                }
                 if blocked && fixed { self.begin_step(chat_id, Step::CodeReviewing) } else { self.end_review(chat_id) }
             }
         }
@@ -1198,13 +1248,13 @@ impl App {
             (Workspace::Code, Some(folder)) => project::list_files(folder),
             _ => Vec::new(),
         };
-        let needs_code = matches!(cue, Cue::Plan | Cue::Critique | Cue::Build | Cue::ReviewCode | Cue::Fix);
+        let needs_code = matches!(cue, Cue::Plan | Cue::Critique | Cue::Build | Cue::ReviewCode | Cue::Fix | Cue::Rescue);
         let mut code = match (&chat.project.folder, needs_code) {
             (Some(folder), true) => project::snapshot(folder),
             _ => String::new(),
         };
         // Reviewers also see how the latest commands went.
-        if cue == Cue::ReviewCode
+        if matches!(cue, Cue::ReviewCode | Cue::Rescue)
             && let Some(log) = self.terminal.get(chat_id)
         {
             let recent: Vec<String> = log
@@ -1249,7 +1299,7 @@ impl App {
                     r.waiting.insert(id.clone());
                 }
                 if looks_up {
-                    self.lookups.insert(id.clone(), Lookups { cue, turns: Vec::new(), rounds: 0 });
+                    self.lookups.insert(id.clone(), Lookups { cue, turns: Vec::new(), rounds: 0, nudged: false });
                 }
                 self.activity.insert(id.clone(), (std::time::Instant::now(), Activity::Thinking));
                 id
@@ -1523,6 +1573,18 @@ impl App {
         let raw = conductor::final_text(&message.content);
         let asked = project::parse_lookups(&raw);
         if asked.is_empty() {
+            // A writing turn that described a change but sent no files gets one reminder.
+            let l = self.lookups.get(message_id)?;
+            let (_, blocks, cut) = project::parse_files(&raw);
+            let wrote = message.files.len() + blocks.len() + cut.len() > 0;
+            if l.cue.writes_files() && !l.nudged && !wrote && !raw.trim().is_empty() {
+                self.lookups.get_mut(message_id)?.nudged = true;
+                self.running.remove(message_id);
+                let nudge = "(App: your reply has no FILE or EDIT blocks, so nothing was saved. Write the change \
+                             now as FILE or EDIT blocks, then run the check.)"
+                    .to_string();
+                return Some(self.carry_on(&chat_id, message_id, &key, raw, Vec::new(), vec![nudge]));
+            }
             return None;
         }
         self.running.remove(message_id);
@@ -1602,6 +1664,25 @@ impl App {
         if let Some(folder) = &chat.project.folder {
             project::write_kept_notes(folder, &chat.project.decisions, &chat.project.ideas);
         }
+    }
+
+    /// The driver's latest Build or Fix reply ended with a failing command, and
+    /// no reviewer has taken over in this step yet: time for fresh eyes.
+    /// Marks the step as rescued when it says yes.
+    fn needs_rescue(&mut self, chat_id: &str) -> bool {
+        let Some(chat) = self.chats.iter().find(|c| c.id == chat_id) else { return false };
+        if self.rescued.contains(chat_id) || chat.reviewers().is_empty() {
+            return false;
+        }
+        let failed = chat
+            .messages
+            .last()
+            .filter(|m| matches!(m.stage, Some(Stage::Build | Stage::Fix)) && !m.error)
+            .is_some_and(|m| self.last_failed.get(&m.id).copied().unwrap_or(false));
+        if failed {
+            self.rescued.insert(chat_id.to_string());
+        }
+        failed
     }
 
     /// Whether the human's own run of this chat's project is going.
@@ -2468,6 +2549,9 @@ impl App {
                     .is_some_and(|m| m.pending);
                 if !alive {
                     return Task::none();
+                }
+                if let Some((_, last)) = outcomes.last() {
+                    self.last_failed.insert(run.message_id.clone(), last.code != Some(0));
                 }
                 for (cmd, r) in &outcomes {
                     run.labels.push(format!("Ran `{cmd}`"));

@@ -164,6 +164,7 @@ fn safe_rel(rel: &str) -> Option<std::path::PathBuf> {
 /// Writes the driver's files into the project. Any file it replaces is
 /// copied to .consortium/history/<time>/ first. Returns the paths written
 /// and the ones refused, with why.
+#[cfg_attr(not(test), allow(dead_code))] // the live tests use it
 pub fn write_files(root: &Path, files: &[FileBlock]) -> (Vec<String>, Vec<String>) {
     let (written, refused, _) = write_files_tracked(root, files);
     (written, refused)
@@ -454,8 +455,6 @@ pub fn snapshot(root: &Path) -> String {
 
 /// Where the models keep their shared notes, inside the project.
 pub const NOTES_DIR: &str = "notes";
-/// Notes the app writes from what's been decided; the models don't edit them.
-pub const KEPT_NOTES: &[&str] = &["DECISIONS.md", "IDEAS.md"];
 /// Most of the notes shown to a model in one turn.
 const NOTES_BUDGET: usize = 16_000;
 
@@ -909,6 +908,7 @@ impl Drop for KillGroup {
 }
 
 /// Runs a command in the project folder through the login shell.
+#[cfg_attr(not(test), allow(dead_code))] // the live tests use it
 pub async fn run_command(root: std::path::PathBuf, cmd: String) -> RunResult {
     run_command_live(root, cmd, |_| {}).await
 }
