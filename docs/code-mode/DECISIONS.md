@@ -52,3 +52,6 @@ Scores are worked out from the chat's messages every time they're shown, so undo
 ## Screenshots go to reviewers that can see (2026-12-11)
 A model reading HTML and CSS misses things a glance catches (invisible text, overlap, a blank page when a script fails). Codex and Claude Code can use a browser; a multi-model team can do one better by giving the picture to a *different* model than the one that wrote the code. Headless Chrome is used because it's usually installed and needs no extra setup; it gets its own throwaway profile so it never touches Brett's browser.
 
+## Mid-step notes are delivered, not interrupts (2026-12-11)
+Stopping a step to take a new message throws away work in progress. Instead, a note waits for the working model's next natural pause (a lookup round or the next turn), which is usually seconds away. It goes into the chat just before the reply that saw it, so the step's own checks (which look at the latest replies) aren't confused.
+

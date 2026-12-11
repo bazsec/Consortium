@@ -719,15 +719,52 @@ fn composer<'a>(app: &'a App, chat: &'a Chat, busy: bool, p: Pal) -> Element<'a,
     );
 
     let mut inner = column![].spacing(10);
+    // Notes sent mid-step, waiting for the model working to see them.
+    if let Some(notes) = app.notes.get(&chat.id).filter(|n| !n.is_empty()) {
+        inner = inner.push(
+            column(notes.iter().enumerate().map(|(i, n)| {
+                row![
+                    container(text("Queued").size(10.5).font(SEMIBOLD))
+                        .padding([1, 7])
+                        .style(style::badge(p.accent_soft, p.accent)),
+                    text(truncate(n, 140)).size(13).color(p.muted).width(Length::Fill),
+                    button(style::icon(Icon::X, 10.0, p.faint))
+                        .padding(3)
+                        .style(style::ghost(p))
+                        .on_press(Message::DropNote(i)),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center)
+                .into()
+            }))
+            .spacing(4),
+        );
+    }
     if !app.attachments.is_empty() {
         inner = inner.push(attachments);
     }
+    let steering = busy && code && app.is_reviewing(&chat.id);
+    let hint = if steering {
+        "Enter to add a note — the model working sees it at its next step"
+    } else {
+        "Enter to send · Shift+Enter for a new line"
+    };
+    let queue: Element<'a, Message> = if steering {
+        button(text("Add note").size(13).font(SEMIBOLD))
+            .padding([8, 12])
+            .style(style::secondary(p))
+            .on_press_maybe((!app.composer.text().trim().is_empty()).then_some(Message::Send))
+            .into()
+    } else {
+        space::horizontal().width(0).into()
+    };
     inner = inner.push(editor).push(
         row![
             attach,
-            text("Enter to send · Shift+Enter for a new line").size(11.5).color(p.faint),
+            text(hint).size(11.5).color(p.faint),
             space::horizontal(),
             discuss,
+            queue,
             send,
         ]
         .spacing(10)

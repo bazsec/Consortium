@@ -325,6 +325,15 @@ pub fn idea_verdicts(text: &str) -> (String, Vec<(usize, IdeaStatus, String)>) {
     (kept.join("\n").trim().to_string(), out)
 }
 
+/// Notes the human sent while a model was mid-reply, as the model sees them.
+pub fn notes_text(notes: &[String]) -> String {
+    let body = notes.iter().map(|n| format!("> {}", n.replace('\n', "\n> "))).collect::<Vec<_>>().join("\n\n");
+    format!(
+        "(The human sent this while you were working. It may change what you should do: take it into \
+         account now.)\n\n{body}"
+    )
+}
+
 /// A reviewer's focus, for plan and code reviews when there are several reviewers.
 fn role_note(chat: &Chat, me: &Participant, cue: Cue) -> String {
     if !matches!(cue, Cue::Critique | Cue::ReviewCode) {
@@ -851,6 +860,12 @@ mod tests {
         let (_, d, q) = parse_response("**DECISIONS:**\n- **ADOPTED:** fewer files | Grok", 1);
         assert_eq!(d[0].text, "fewer files");
         assert!(q.is_none());
+    }
+
+    #[test]
+    fn mid_step_notes() {
+        let t = notes_text(&["Use blue, not red.".into(), "Also\ntwo lines".into()]);
+        assert!(t.contains("> Use blue, not red.") && t.contains("> Also\n> two lines"), "{t}");
     }
 
     #[test]
@@ -1646,5 +1661,51 @@ mod live_build {
             }
             println!("{}\n", final_text(&text));
         }
+    }
+
+    /// cargo test live_note -- --ignored --nocapture   (OUT=an empty folder)
+    #[tokio::test]
+    #[ignore]
+    async fn live_note() {
+        let s = crate::data::Store::open().load_settings();
+        let driver = Participant {
+            provider: Provider::OpenAI, effort: Effort::Low, model_id: "gpt-6.2-astra".into(), name: "ChatGPT".into(),
+            kind: ModelKind::Chat, vision: true, enabled: true, color: 0,
+        };
+        let root = std::path::PathBuf::from(std::env::var("OUT").expect("OUT"));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("README.md"), "A greeting page.").unwrap();
+        let mut chat = Chat::new(vec![driver.clone()]);
+        chat.workspace = Workspace::Code;
+        chat.project.folder = Some(root.clone());
+        chat.messages.push(ChatMessage {
+            id: crate::data::new_id(), author: Author::User, content: "Make index.html: a page with a heading that says Hello and a red button.".into(),
+            images: vec![], timestamp: 0, error: false, pending: false, stage: None, files: vec![], looked: vec![], earlier: vec![], shot: None, changes: vec![], undone: false,
+        });
+        let mut req = build_request(&chat, &driver, "Brett", "", Cue::Build, &crate::project::list_files(&root), &crate::project::snapshot(&root));
+        req.max_tokens = Some(12000);
+        // As if its first round only looked around, and Brett sent a note meanwhile.
+        req.turns.push(Turn { role: Role::Assistant, text: "Let me check what's there first.\n\nLIST: .".into(), images: vec![] });
+        req.turns.push(Turn {
+            role: Role::User,
+            text: format!("(App: here's what you asked for. Carry on with your reply.)\n\nLIST . -> README.md\n\n{}", notes_text(&["Actually make the button blue, and the heading should say Hello Brett.".into()])),
+            images: vec![],
+        });
+        use futures::StreamExt;
+        let mut text = String::new();
+        let mut stream = std::pin::pin!(crate::api::stream_chat(driver.provider, s.key(driver.provider).to_string(), driver.model_id.clone(), req));
+        while let Some(ev) = stream.next().await {
+            match ev {
+                crate::api::StreamEvent::Delta(d) => text.push_str(&d),
+                crate::api::StreamEvent::Done => break,
+                crate::api::StreamEvent::Failed(e) => panic!("{e}"),
+            }
+        }
+        let (_, blocks, _) = crate::project::parse_files(&final_text(&text));
+        crate::project::write_files(&root, &blocks);
+        let page = std::fs::read_to_string(root.join("index.html")).expect("no index.html");
+        let lower = page.to_lowercase();
+        println!("===== blue: {}, red: {}, Hello Brett: {}", lower.contains("blue") || lower.contains("#00f") || lower.contains("rgb(0"), lower.contains("red"), page.contains("Hello Brett"));
+        assert!(page.contains("Hello Brett"));
     }
 }

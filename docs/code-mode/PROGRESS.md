@@ -5,6 +5,14 @@
 
 ## Log (newest first)
 
+### 2026-12-11 — #40 steer while a step runs
+- While the team works in Code mode, the message box stays open: Enter (or **Add note**) queues a note, shown above the box as "Queued" with × to take it back. The model working sees it at its next round ("The human sent this while you were working…"), or the next model to start a turn does. Delivered notes join the chat as your messages, in the right place.
+- A note that arrives after the team finished goes back into the message box with a notice; Stop does the same for unseen notes. Mid-step notes never break the step's flow (they're inserted before the reply that saw them).
+- Live: ChatGPT building "Hello + red button", with "make the button blue, heading Hello Brett" delivered after its first lookup round → it built "Hello Brett" with a blue (#1455c0) button.
+- Tested: unit test for the note text; 30 pass.
+- Not yet checked on screen.
+- Next: audit (due: #38, #39, #40 since the last).
+
 ### 2026-12-11 — #39 reviewer roles
 - With two or more reviewers, each gets a focus: Correctness, Experience, Tests, Security (handed out in that order; a lone reviewer stays All-round). Plan and code reviews tell each reviewer its focus and who covers the rest, so they go deep instead of repeating each other, while still raising anything serious.
 - The Team section in the Decisions tab has a "Review focus" picker per reviewer; roles the human sets are skipped in the rotation for the others.

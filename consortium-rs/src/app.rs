@@ -291,6 +291,8 @@ pub struct App {
     titling: Vec<String>,
     reviews: HashMap<String, Review>, // chat id -> review loop
     lookups: HashMap<String, Lookups>, // message id -> lookups so far
+    /// Notes the human sent while the team was working, not yet seen by a model.
+    pub notes: HashMap<String, Vec<String>>,
     /// Screenshots being taken before a code review (chat id).
     shooting: std::collections::HashSet<String>,
     /// The human's own run of each chat's project, while it runs.
@@ -384,6 +386,8 @@ pub enum Message {
     Idea(usize, IdeaAction),
     /// A screenshot of the built page is ready (or couldn't be taken): review the code.
     Shot { chat_id: String, message_id: String, path: Option<std::path::PathBuf> },
+    /// Take back a note queued for the team.
+    DropNote(usize),
     /// Give a reviewer (participant key) a focus.
     SetRole(String, data::ReviewRole),
     /// Make this model (by name) the driver.
@@ -483,6 +487,7 @@ impl App {
             expanded: std::collections::HashSet::new(),
             runs: HashMap::new(),
             shooting: std::collections::HashSet::new(),
+            notes: HashMap::new(),
             permission: HashMap::new(),
             commands: HashMap::new(),
             terminal: HashMap::new(),
@@ -864,7 +869,14 @@ impl App {
 
     fn send(&mut self) -> Task<Message> {
         let Some(chat_id) = self.current.clone() else { return Task::none() };
+        let code = self.current_chat().is_some_and(|c| c.workspace == Workspace::Code);
         if self.is_busy(&chat_id) {
+            // In Code mode, a message sent mid-step waits for the model working to see it.
+            let text = self.composer.text().trim().to_string();
+            if code && !text.is_empty() && self.is_reviewing(&chat_id) {
+                self.composer = text_editor::Content::new();
+                self.notes.entry(chat_id).or_default().push(text);
+            }
             return Task::none();
         }
         let text = self.composer.text().trim().to_string();
@@ -876,7 +888,6 @@ impl App {
             return self.notify("Add or enable at least one model to start chatting.");
         }
 
-        let code = self.current_chat().is_some_and(|c| c.workspace == Workspace::Code);
         let mentions = self.current_chat().is_some_and(|c| {
             c.participants.iter().any(|p| p.enabled && text.to_lowercase().contains(&format!("@{}", p.name.to_lowercase())))
         });
@@ -1201,6 +1212,17 @@ impl App {
 
     fn end_review(&mut self, chat_id: &str) -> Task<Message> {
         self.reviews.remove(chat_id);
+        // Notes that came too late for any model go back to the composer to send.
+        if let Some(notes) = self.notes.remove(chat_id) {
+            if self.current.as_deref() == Some(chat_id) && self.composer.text().trim().is_empty() {
+                self.composer = text_editor::Content::with_text(&notes.join("\n\n"));
+            }
+            self.save_chat(chat_id);
+            return Task::batch([
+                self.notify("Your note came after the team finished, so it's back in the message box to send."),
+                self.maybe_title(chat_id),
+            ]);
+        }
         if self.is_busy(chat_id) {
             return Task::none();
         }
@@ -1248,7 +1270,27 @@ impl App {
     }
 
     fn start_turn(&mut self, chat_id: &str, key: &str, cue: Cue) -> Task<Message> {
+        // Notes sent mid-step join the chat now, so this turn (and later ones) see them.
+        if let Some(notes) = self.notes.remove(chat_id)
+            && let Some(chat) = self.chat_mut(chat_id)
+        {
+            for text in notes {
+                chat.messages.push(user_note(text));
+            }
+        }
         self.stream_turn(chat_id, key, cue, None)
+    }
+
+    /// Hands notes sent mid-reply to that reply at its next round: they go into
+    /// the chat just before it, and their text is returned for the model.
+    fn deliver_notes(&mut self, chat_id: &str, message_id: &str) -> Option<String> {
+        let notes = self.notes.remove(chat_id)?;
+        let chat = self.chat_mut(chat_id)?;
+        let at = chat.messages.iter().position(|m| m.id == message_id)?;
+        for (i, text) in notes.iter().enumerate() {
+            chat.messages.insert(at + i, user_note(text.clone()));
+        }
+        Some(conductor::notes_text(&notes))
     }
 
     /// Streams a reply. `reuse` continues an existing reply after its lookups.
@@ -1745,6 +1787,11 @@ impl App {
         self.runs.contains_key(chat_id)
     }
 
+    /// Whether a Code mode review loop is running in this chat (notes can be queued).
+    pub fn is_reviewing(&self, chat_id: &str) -> bool {
+        self.reviews.contains_key(chat_id) || self.shooting.contains(chat_id)
+    }
+
     /// The Code mode step a chat is in, for the header.
     pub fn step_label(&self, chat_id: &str) -> Option<&'static str> {
         let quick = self.chats.iter().find(|c| c.id == chat_id).is_some_and(|c| c.project.quick);
@@ -1807,6 +1854,14 @@ impl App {
         labels: Vec<String>,
         results: Vec<String>,
     ) -> Task<Message> {
+        if !self.lookups.contains_key(message_id) {
+            return Task::none();
+        }
+        // Anything the human sent meanwhile goes in with the results.
+        let mut results = results;
+        if let Some(notes) = self.deliver_notes(chat_id, message_id) {
+            results.push(notes);
+        }
         let Some(l) = self.lookups.get_mut(message_id) else { return Task::none() };
         l.rounds += 1;
         let cue = l.cue;
@@ -1892,6 +1947,12 @@ impl App {
         self.queue.retain(|t| t.chat_id != chat_id);
         self.reviews.remove(&chat_id);
         self.shooting.remove(&chat_id);
+        // Notes no model saw yet go back to the message box.
+        if let Some(notes) = self.notes.remove(&chat_id)
+            && self.composer.text().trim().is_empty()
+        {
+            self.composer = text_editor::Content::with_text(&notes.join("\n\n"));
+        }
         self.permission.remove(&chat_id);
         self.commands.retain(|_, (c, handle)| {
             if *c == chat_id {
@@ -2344,6 +2405,18 @@ impl App {
                 }
                 self.save_chat(&chat_id);
                 self.begin_step(&chat_id, Step::CodeReviewing)
+            }
+            Message::DropNote(i) => {
+                if let Some(id) = self.current.clone()
+                    && let Some(notes) = self.notes.get_mut(&id)
+                    && i < notes.len()
+                {
+                    let text = notes.remove(i);
+                    if self.composer.text().trim().is_empty() {
+                        self.composer = text_editor::Content::with_text(&text);
+                    }
+                }
+                Task::none()
             }
             Message::SetRole(key, role) => {
                 let Some(id) = self.current.clone() else { return Task::none() };
@@ -3235,6 +3308,26 @@ mod live {
     }
 }
 
+/// A message from the human, as sent mid-step.
+fn user_note(text: String) -> ChatMessage {
+    ChatMessage {
+        id: data::new_id(),
+        author: Author::User,
+        content: text,
+        images: Vec::new(),
+        timestamp: data::now(),
+        error: false,
+        pending: false,
+        stage: None,
+        files: Vec::new(),
+        looked: Vec::new(),
+        earlier: Vec::new(),
+        shot: None,
+        changes: Vec::new(),
+        undone: false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3250,4 +3343,3 @@ mod tests {
         assert_eq!(Step::CodeReviewing.label(), "Reviewing the code");
     }
 }
-
